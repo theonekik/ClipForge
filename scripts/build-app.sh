@@ -15,6 +15,7 @@ cp $bin/ClipForge $app/Contents/MacOS/
 cp Support/ClipForge-Info.plist $app/Contents/Info.plist
 rsync -a --delete --exclude '.DS_Store' Templates/ $app/Contents/Resources/Templates/
 rsync -a --delete --exclude '.DS_Store' Skills/ $app/Contents/Resources/Skills/
+rsync -a --delete --exclude '.DS_Store' Looks/ $app/Contents/Resources/Looks/
 
 # App icon (Icon Composer document: light, dark, clear and tinted) and the accent
 # colour → Assets.car, plus an .icns fallback.

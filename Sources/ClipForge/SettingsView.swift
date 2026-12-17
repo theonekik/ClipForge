@@ -8,6 +8,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralSettings() }
+            Tab("Channel", systemImage: "play.rectangle.on.rectangle") { ChannelSettings(model: model) }
             Tab("Voices", systemImage: "waveform") { VoicesSettings(model: model) }
             Tab("Models", systemImage: "cpu") { ModelsSettings(model: model) }
         }

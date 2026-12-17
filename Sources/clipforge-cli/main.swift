@@ -290,9 +290,10 @@ Spike.run {
         try package.save(project)
 
     case "faceless":
-        guard args.count >= 3, let lookID = option("--look") else {
-            print("usage: faceless <project> <script.txt> --look id [--formats 16:9,9:16] [--voice engine:voice]"); exit(2)
+        guard args.count >= 3 else {
+            print("usage: faceless <project> <script.txt> [--look id] [--formats 16:9,9:16] [--voice engine:voice]"); exit(2)
         }
+        let lookID = option("--look") ?? LookCatalog.defaultLookID
         guard let looksRoot = LookCatalog.locateRoot() else { throw CocoaError(.fileNoSuchFile) }
         let looks = LookCatalog(root: looksRoot)
         guard let look = looks.look(lookID) else { print("unknown look \(lookID)"); exit(2) }

@@ -15,7 +15,7 @@ final class AppModel {
     var selection: VideoScene.ID?
     /// Talking head: the selected graphic, and the footage player.
     var selectedBeat: Beat.ID?
-    private(set) var playback: Playback?
+    var playback: Playback?
     var showNewVideo = false
     /// Progress text while a new video is being created or graphics suggested.
     var busyStatus: String?
@@ -37,6 +37,15 @@ final class AppModel {
     /// Bumped to restart the preview from the beginning.
     var previewRevision = 0
 
+    // Faceless videos
+    let looks: LookCatalog?
+    /// The shape shown in the faceless preview.
+    var previewAspect: AspectPreset = .landscape16x9
+    var selectedShot: Shot.ID?
+    var stage: FacelessStage = .pictures
+    /// Background work: building, designing, exporting. Shown in Activity.
+    let activity = Activity()
+
     private var saveTask: Task<Void, Never>?
     private var exportTask: Task<Void, Never>?
     private var pipeline: ExportPipeline?
@@ -44,6 +53,7 @@ final class AppModel {
 
     init() {
         catalog = TemplateCatalog.locateRoot().flatMap { try? TemplateCatalog(root: $0) }
+        looks = LookCatalog.locateRoot().map(LookCatalog.init)
         skills = SkillCatalog.locateRoot().map(SkillCatalog.init) ?? SkillCatalog(root: URL(fileURLWithPath: "/nonexistent"))
         project = .sample()
         if catalog == nil { errorMessage = "ClipForge could not find its templates." }
@@ -87,9 +97,14 @@ final class AppModel {
         self.project = project
         selection = project.scenes.first?.id
         selectedBeat = nil
+        selectedShot = project.faceless?.shots.first?.id
+        previewAspect = project.exportFormats.first ?? project.aspect
+        stage = project.faceless?.shots.isEmpty == false ? .pictures : .script
         reviews = [:]
         lastExport = nil
-        if let footage = project.footage {
+        if let plan = project.faceless, let track = plan.voiceTrack {
+            playback = Playback(url: pkg.media.appendingPathComponent(track.file), duration: plan.duration)
+        } else if let footage = project.footage {
             playback = Playback(url: pkg.media.appendingPathComponent(footage.file), duration: footage.duration)
             if footage.face == nil {
                 // Projects from before face detection: find the face once, in the background.
@@ -354,6 +369,7 @@ final class AppModel {
     func export() {
         guard let package, let catalog, exportTask == nil else { return }
         saveNow()
+        if project.kind == .faceless { exportFaceless(); return }
         if project.kind == .talkingHead {
             let project = self.project
             exportProgress = .init(fraction: 0, message: "Starting")

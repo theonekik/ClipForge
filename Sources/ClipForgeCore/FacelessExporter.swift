@@ -34,6 +34,13 @@ public final class FacelessExporter {
         self.package = package; self.templates = templates; self.looks = looks
     }
 
+    /// Where an export of this project in this shape is written.
+    public static func exportURL(_ project: Project, aspect: AspectPreset, package: ProjectPackage) -> URL {
+        let safeTitle = project.title.replacingOccurrences(of: "[^A-Za-z0-9 _-]", with: "", options: .regularExpression)
+        return package.exports.appendingPathComponent(
+            "\(safeTitle.isEmpty ? "export" : safeTitle) \(aspect.shortLabel.replacingOccurrences(of: ":", with: "x")).mp4")
+    }
+
     /// Exports every format the project asks for, one after another.
     public func exportAll(_ project: Project,
                           progress: @escaping @MainActor (ExportPipeline.Progress) -> Void = { _ in }) async throws -> [URL] {
@@ -122,9 +129,7 @@ public final class FacelessExporter {
 
         // 4. Composite and encode.
         progress(.init(fraction: 0.85, message: "Encoding MP4"))
-        let safeTitle = project.title.replacingOccurrences(of: "[^A-Za-z0-9 _-]", with: "", options: .regularExpression)
-        let out = output ?? package.exports.appendingPathComponent(
-            "\(safeTitle.isEmpty ? "export" : safeTitle) \(aspect.shortLabel.replacingOccurrences(of: ":", with: "x")).mp4")
+        let out = output ?? Self.exportURL(project, aspect: aspect, package: package)
         try await compose(pieces: pieces, captions: captionsURL, audio: mix, format: format,
                           duration: Double(totalFrames) / fps, to: out)
         progress(.init(fraction: 1, message: "Exported"))
@@ -168,7 +173,7 @@ public final class FacelessExporter {
 
     /// What a film page receives: the shots with their times and words, the
     /// chapters, the style and the frame.
-    func filmParams(plan: FacelessPlan, project: Project, look: Look, aspect: AspectPreset,
+    public func filmParams(plan: FacelessPlan, project: Project, look: Look, aspect: AspectPreset,
                     format: RenderFormat) -> [String: JSONValue] {
         let timings = plan.timings()
         let map = plan.chapterOfParagraph
@@ -260,22 +265,29 @@ public final class FacelessExporter {
 
     // MARK: Captions
 
-    private func renderCaptions(track: VoiceTrack, style: CaptionSettings.Style, aspect: AspectPreset,
-                                format: RenderFormat, frames: Int, renderer: TemplateRenderer,
-                                progress: @MainActor (Double) -> Void) async throws -> URL {
+    /// What the captions page receives (also used by the app's preview).
+    public static func captionParams(track: VoiceTrack, style: CaptionSettings.Style, aspect: AspectPreset,
+                                     duration: Double) -> [String: JSONValue] {
         let reel = style == .pop
         let cues = FacelessCaptions.cues(track.words, maxWords: reel ? 3 : 7, maxChars: reel ? 18 : 42,
                                          uppercase: reel)
         let place = FacelessCaptions.placement(aspect, style: style)
-        let params: [String: JSONValue] = [
+        return [
             "cues": .array(cues.map { cue in .object([
                 "s": .number(cue.s), "e": .number(cue.e),
                 "words": .array(cue.words.map { .object(["w": .string($0.w), "s": .number($0.s), "e": .number($0.e),
                                                           "key": .bool($0.key)]) }),
             ]) }),
             "style": .string(reel ? "reel" : "clean"), "size": .number(place.size), "y": .number(place.y),
-            "duration": .number(Double(frames) / Double(format.fps)),
+            "duration": .number(duration),
         ]
+    }
+
+    private func renderCaptions(track: VoiceTrack, style: CaptionSettings.Style, aspect: AspectPreset,
+                                format: RenderFormat, frames: Int, renderer: TemplateRenderer,
+                                progress: @MainActor (Double) -> Void) async throws -> URL {
+        let params = Self.captionParams(track: track, style: style, aspect: aspect,
+                                        duration: Double(frames) / Double(format.fps))
         let key = ContentHash.key([templates.sourceData("captions"), ContentHash.json(params),
                                    Data("\(format.width)x\(format.height)@\(format.fps)#\(frames)".utf8)])
         let url = package.sceneCache.appendingPathComponent("captions-\(key).mov")

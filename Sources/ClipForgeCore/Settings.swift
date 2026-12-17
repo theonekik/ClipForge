@@ -133,6 +133,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var speechFallbacks: [String]
     public var models: [ModelProfile]
     public var taskModels: [String: String]   // ModelTask.rawValue → ModelProfile.id
+    /// What every new faceless video starts with (your channel's voice,
+    /// look, captions, music and shapes). Optional so older files still load.
+    public var channel: ChannelPreset?
 
     public func engine(_ id: String) -> SpeechEngine? { speechEngines.first { $0.id == id } }
     public func model(_ id: String) -> ModelProfile? { models.first { $0.id == id } }
@@ -200,4 +203,20 @@ public struct AppSettings: Codable, Hashable, Sendable {
         ],
         taskModels: ["writing": "local-qwen-vl", "planning": "local-qwen-vl", "vision": "local-qwen-vl"]
     )
+}
+
+
+/// A channel's defaults for new faceless videos.
+public struct ChannelPreset: Codable, Hashable, Sendable {
+    public var name: String = "My channel"
+    public var voice: VoiceChoice?
+    public var look: String = LookCatalog.defaultLookID
+    public var captions: CaptionSettings.Style = .pop
+    /// A music bed mood ("warm", "curious", …), "look" for the look's own, or "none".
+    public var music: String = "look"
+    public var formats: [AspectPreset] = [.landscape16x9, .portrait9x16]
+    /// Usual length of a long video, in minutes.
+    public var minutes: Double = 9
+    public var audience: String = ""
+    public init() {}
 }

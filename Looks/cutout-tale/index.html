@@ -246,7 +246,9 @@ function layout(s) {
       const w = raw.w * OVS * kk, h = raw.h * OVS * kk;
       for (const [x, y] of cands) {
         const b = { x0: x - w / 2, x1: x + w / 2, y0: y - h / 2, y1: y + h / 2 };
-        if (b.x0 >= 30 && b.x1 <= VW - 30 && b.y0 >= top && free(b)) { pos = [x, y]; break; }
+        // Keep a little air between overlays, not only between boxes.
+        const g = 22 * OVS, air = { x0: b.x0 - g, x1: b.x1 + g, y0: b.y0 - g, y1: b.y1 + g };
+        if (b.x0 >= 30 && b.x1 <= VW - 30 && b.y0 >= top && free(air)) { pos = [x, y]; break; }
       }
       if (pos) { k = kk; break; }
     }
@@ -261,6 +263,8 @@ function layout(s) {
 }
 // Big numbers read as 700M, 1.2B; a word suffix gets a space (6 steps).
 function counterNum(o) {
+  // A prefix is a symbol ($, ~, +), never a word: "hours5" reads as a typo.
+  if (o.prefix && /[A-Za-z]{2,}/.test(String(o.prefix))) o.prefix = "";
   let value = Number(String(o.value ?? "").replace(/[^0-9.\-]/g, "")) || 0, from = Number(o.from) || 0, unit = "";
   let decimals = decimalsOf(o.value);
   for (const [n, u] of [[1e12, "T"], [1e9, "B"], [1e6, "M"]]) {

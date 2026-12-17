@@ -6,7 +6,9 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if model.project.kind == .talkingHead {
+            if model.project.kind == .faceless {
+                FacelessWorkspace(model: model)
+            } else if model.project.kind == .talkingHead {
                 TalkingHeadWorkspace(model: model)
             } else {
                 NavigationSplitView {
@@ -33,22 +35,26 @@ struct ContentView: View {
     }
 
     private var subtitle: String {
-        let skill = model.currentSkill?.name ?? (model.project.kind == .talkingHead ? "Talking head" : "Explainer")
+        let skill = model.project.kind == .faceless ? "Faceless · \(model.currentLook?.name ?? "")"
+            : model.currentSkill?.name ?? (model.project.kind == .talkingHead ? "Talking head" : "Explainer")
         return "\(skill) · \(model.package?.url.deletingLastPathComponent().lastPathComponent ?? "")"
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
+        ToolbarItemGroup(placement: .navigation) {
+            LibraryButton()
             Button { model.showNewVideo = true } label: { Label("New Video", systemImage: "plus.rectangle.on.rectangle") }
-                .help("Start a new video from a skill")
+                .help("Start a new video")
         }
+        if model.project.kind != .faceless {
         ToolbarItem(placement: .principal) {
             Picker("Format", selection: $model.project.aspect) {
                 ForEach(AspectPreset.allCases) { Text($0.shortLabel).tag($0) }
             }
             .pickerStyle(.segmented)
             .help("Output format")
+        }
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if model.project.kind == .explainer {
@@ -75,7 +81,12 @@ struct ContentView: View {
             }
             }
 
-            if let p = model.exportProgress {
+            ActivityButton(activity: model.activity)
+            if model.project.kind == .faceless {
+                Button { model.exportFaceless() } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                    .help("Export every shape in the background")
+                    .disabled(model.project.faceless?.voiceIsCurrent != true)
+            } else if let p = model.exportProgress {
                 HStack(spacing: 8) {
                     ProgressView(value: p.fraction).frame(width: 110)
                     Text(p.message).font(.caption).foregroundStyle(.secondary).frame(width: 130, alignment: .leading)

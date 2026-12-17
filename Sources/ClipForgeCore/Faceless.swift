@@ -260,6 +260,9 @@ public struct LookCatalog: Sendable {
     }
 
     public func look(_ id: String) -> Look? { looks.first { $0.id == id } }
+    /// The look new faceless videos start with (Kiran's choice: Cutout tale).
+    public static let defaultLookID = "cutout-tale"
+    public var defaultLook: Look? { look(Self.defaultLookID) ?? looks.first }
     public func folder(_ id: String) -> URL { root.appendingPathComponent(id) }
 
     /// `Looks` next to `Templates` (in the app bundle or the repository).

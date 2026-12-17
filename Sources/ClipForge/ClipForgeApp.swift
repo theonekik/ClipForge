@@ -38,6 +38,12 @@ struct ClipForgeApp: App {
             }
         }
 
+        Window("Library", id: "library") {
+            LibraryView(model: model).frame(minWidth: 760, minHeight: 420)
+        }
+        .defaultSize(width: 980, height: 560)
+        .keyboardShortcut("l", modifiers: [.command, .shift])
+
         Settings {
             SettingsView(model: model)
         }

@@ -6,16 +6,19 @@ import UniformTypeIdentifiers
 struct NewVideoView: View {
     @Bindable var model: AppModel
     @State private var chosen: Skill?
+    @State private var faceless = false
 
     var body: some View {
         VStack(spacing: 0) {
-            if let skill = chosen {
+            if faceless {
+                FacelessForm(model: model) { faceless = false }
+            } else if let skill = chosen {
                 SkillForm(model: model, skill: skill) { chosen = nil }
             } else {
                 gallery
             }
         }
-        .frame(width: 780, height: 600)
+        .frame(width: 820, height: 640)
         .onAppear { model.skillThumbnails.load(model.skills.skills, catalog: model.catalog) }
         .disabled(model.busyStatus != nil)
         .overlay {
@@ -36,15 +39,27 @@ struct NewVideoView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("New Video").font(.title.bold())
-                    Text("Choose a skill. Each one is a way of making a video, with its own look and rules.")
+                    Text("A faceless video from an idea or a script, or graphics on your own footage.")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Cancel") { model.showNewVideo = false }.keyboardShortcut(.cancelAction)
             }
             ScrollView {
+                HStack(spacing: 16) {
+                    BigChoice(title: "Faceless video", icon: "film.stack",
+                              text: "Narrated and captioned, in 16:9 and 9:16 at once. From an idea or your script, in \(model.looks?.look(model.channel.look)?.name ?? "your look").") {
+                        faceless = true
+                    }
+                    if let th = model.skills.skill("talking-head") {
+                        BigChoice(title: "Talking head", icon: "person.crop.rectangle",
+                                  text: "Your footage with captions, zooms and graphics placed for you.") { chosen = th }
+                    }
+                }
+                .padding(.bottom, 8)
+                Text("Template explainers").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 16, alignment: .top)], spacing: 16) {
-                    ForEach(model.skills.skills) { skill in
+                    ForEach(model.skills.skills.filter { $0.id != "talking-head" }) { skill in
                         SkillCard(skill: skill, thumbnail: model.skillThumbnails.images[skill.id]) { chosen = skill }
                     }
                 }
@@ -250,5 +265,117 @@ struct SkillForm: View {
                 voice: model.project.kind == .explainer ? model.project.voice : VoiceChoice(engine: "edge"))
             Task { await model.createExplainer(request) }
         }
+    }
+}
+
+struct BigChoice: View {
+    let title: String
+    let icon: String
+    let text: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: icon).font(.system(size: 28, weight: .medium)).foregroundStyle(Color.accentColor)
+                    .frame(width: 40)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(.title3.bold())
+                    Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 110, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 12).fill(.background.secondary))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hovering ? Color.accentColor : Color.primary.opacity(0.08),
+                                                                     lineWidth: hovering ? 2 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// Idea or script, look, length and shapes for a new faceless video.
+struct FacelessForm: View {
+    @Bindable var model: AppModel
+    let back: () -> Void
+    @State private var r = FacelessRequest()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Button { back() } label: { Image(systemName: "chevron.left") }.buttonStyle(.borderless)
+                Image(systemName: "film.stack").font(.title2).foregroundStyle(Color.accentColor)
+                Text("Faceless video").font(.title2.bold())
+                Spacer()
+                Button("Cancel") { model.showNewVideo = false }.keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 8)
+            Form {
+                Section {
+                    Picker("Start from", selection: $r.source) {
+                        Text("An idea").tag(FacelessRequest.Source.idea)
+                        Text("My script").tag(FacelessRequest.Source.script)
+                    }
+                    .pickerStyle(.segmented)
+                    if r.source == .idea {
+                        TextField("Idea", text: $r.idea, prompt: Text("Why we sleep, and what happens if we don't"), axis: .vertical)
+                            .lineLimit(2...5)
+                        Picker("Length", selection: $r.minutes) {
+                            Text("45 seconds (a Short)").tag(0.75); Text("1 minute").tag(1.0); Text("3 minutes").tag(3.0)
+                            Text("5 minutes").tag(5.0); Text("8 minutes").tag(8.0); Text("10 minutes").tag(10.0)
+                            if ![0.75, 1, 3, 5, 8, 10].contains(r.minutes) { Text("\(Int(r.minutes)) minutes").tag(r.minutes) }
+                        }
+                    } else {
+                        TextEditor(text: $r.script).font(.body).frame(minHeight: 140)
+                        let words = r.script.split { $0.isWhitespace }.count
+                        Text("\(words) words · about \(clock(Double(words) / ScriptWriter.wordsPerMinute * 60)). Start a chapter with ## Title.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    TextField("Title", text: $r.title, prompt: Text(r.source == .idea ? "Written for you" : "From the first line"))
+                } footer: {
+                    Text(r.source == .idea ? "Written by \(model.settings.model(for: .writing)?.name ?? model.settings.model(for: .planning)?.name ?? "no model yet: set one in Settings → Models"). You can edit every word afterwards." : "")
+                }
+                Section("Look") {
+                    Picker("Look", selection: $r.look) {
+                        ForEach(model.looks?.looks ?? []) { l in Text("\(l.name) · \(l.category)").tag(l.id) }
+                    }
+                    if let l = model.looks?.look(r.look) { Text(l.summary).font(.callout).foregroundStyle(.secondary) }
+                }
+                Section("Shapes, captions and music") {
+                    Toggle("16:9 for YouTube", isOn: shape(.landscape16x9))
+                    Toggle("9:16 for Shorts and Reels", isOn: shape(.portrait9x16))
+                    Picker("Captions", selection: $r.captions) {
+                        ForEach(CaptionSettings.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    Picker("Music", selection: $r.music) {
+                        Text("The look's own").tag("look"); Text("None").tag("none")
+                        ForEach(MusicBed.Mood.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0.rawValue) }
+                    }
+                    LabeledContent("Voice", value: (model.channel.voice ?? model.project.voice).label(in: model.settings))
+                }
+            }
+            .formStyle(.grouped)
+            HStack {
+                Text("Voice, shots and pictures are made on this Mac; only the writing and shot design call your models.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Make Video") { Task { await model.createFaceless(r) } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(r.source == .idea ? r.idea.trimmingCharacters(in: .whitespaces).isEmpty
+                              : r.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal, 24).padding(.vertical, 14)
+        }
+        .onAppear { r = model.newFacelessRequest() }
+    }
+
+    private func shape(_ a: AspectPreset) -> Binding<Bool> {
+        Binding(get: { r.formats.contains(a) },
+                set: { on in if on { if !r.formats.contains(a) { r.formats.append(a) } } else if r.formats.count > 1 { r.formats.removeAll { $0 == a } } })
     }
 }
