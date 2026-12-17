@@ -1,0 +1,45 @@
+{
+  "id": "cutout-tale",
+  "name": "Cutout tale",
+  "summary": "A storybook explainer in flat cutout animation: original characters on dusk streets and cosy rooms, with name tags, stamps, speech bubbles and counters popping in on the word.",
+  "category": "Story",
+  "kind": "film",
+  "mode": "quick",
+  "page": "index.html",
+  "defaultFormats": [
+    "landscape16x9",
+    "portrait9x16"
+  ],
+  "shotSeconds": {
+    "landscape": [
+      3,
+      6.5
+    ],
+    "portrait": [
+      2,
+      4
+    ]
+  },
+  "captions": {
+    "style": "pop",
+    "position": "low"
+  },
+  "rules": [
+    "Every shot shows what its line says: a person doing it, a reaction, or one concrete object; never a generic scene.",
+    "The first shot is the hook: the most surprising fact or question, as a big word or stamp, popping in within the first second.",
+    "Act the line: pick the pose and expression that fit the words (point when explaining, shrug at doubt, up for a win, shock at a surprise, think at a question) and use gesture/feeling to change them on a key word. Avoid idle and hold unless nothing else fits.",
+    "Every shot has at least one overlay, pinned to the word that triggers it.",
+    "Change the set or mood every two or three shots, following the story (a lab or office for research, a street for people, home for personal moments, plain for pure numbers or ideas).",
+    "Overlays are short: tags and stamps 1–3 words, big words up to 4, bubbles up to 8.",
+    "Numbers said in the narration become counters with the exact value (4.7 stays 4.7); put units in suffix, currency in prefix.",
+    "Reuse a character for the same person throughout the video.",
+    "No more than two overlays in a shot unless one is a list."
+  ],
+  "shotFields": {
+    "set": "one of: home, bedroom, office, street, stage, dinner, rooftop, plain (plain = abstract coloured backdrop for ideas and numbers)",
+    "mood": "one of: day, dusk, night, gold",
+    "cast": "0 to 3 people on screen, each {\"who\": one of you, mom, dad, boss, rich, hero, friend1, friend2, kid, worker, scientist, doctor, student, elder, sheriff, boone, ruth, pip; \"pose\": one of idle, hips, cross, point, shrug, think, wave, up, sad, hold, present; \"expr\": one of neutral, happy, worried, angry, sly, think, sad, shock; optional \"gesture\" (a pose to move into mid-shot), \"feeling\" (an expr to change to), \"gestureWord\" (the word it happens on)}",
+    "overlays": "0 to 3 pop-ins, each {\"kind\": tag | stamp | bubble | think | bigword | caption | counter | icon | list | versus; \"text\"; \"word\": the narration word it pops on}. tag: name or label with optional \"sub\". stamp: a verdict like SOLD OUT. bubble/think: what a cast member says or thinks, with \"who\" (cast index). bigword: up to 4 words, optional \"color\" red|white|gold. counter: \"value\", optional \"from\", \"prefix\", \"suffix\". icon: \"icon\" one of money, bag, house, heart, shield, clock, trophy, scale, question, bill, warning, phone, briefcase, gear, book, lock, handshake, brain, moon, coffee, letter, globe, chart, bulb. list: \"text\" title and \"items\" [{\"text\", \"mark\": check|x|q, \"word\"}]. versus: \"text\" one side, \"sub\" the other, \"word2\" when the second side appears.",
+    "silhouette": "true for a dramatic beat: the cast drawn as dark silhouettes (use with the rooftop set)"
+  }
+}

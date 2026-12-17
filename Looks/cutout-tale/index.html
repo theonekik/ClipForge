@@ -1,0 +1,377 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Cutout tale</title>
+<style>
+  @font-face { font-family: "Poppins"; font-weight: 700; src: url("fonts/Poppins-Bold.ttf"); }
+  @font-face { font-family: "Poppins"; font-weight: 400; src: url("fonts/Poppins-Regular.ttf"); }
+  html, body { margin: 0; overflow: hidden; background: #000; }
+  canvas { display: block; }
+</style>
+</head><body>
+<canvas id="c"></canvas>
+<script src="cairo.js"></script>
+<script src="engine.js"></script>
+<script>
+// Cutout tale: a narrated storybook explainer in flat-vector cutout style
+// (GrowKaz Cutout Tales). Each shot is data the planner fills in: a set and
+// mood, up to three characters with a pose and feeling, and overlays (name
+// tags, stamps, speech bubbles, big words, counters, icons, lists) that pop in
+// on the word they belong to. Laid out separately for 16:9 and 9:16.
+"use strict";
+const P = Object.assign({ shots: [], chapters: [], duration: 10, safeTop: 0.05, safeBottom: 0.05 }, window.__params || {});
+const canvas = document.getElementById("c");
+const SW = innerWidth, SH = innerHeight, portrait = SH > SW;
+canvas.width = SW; canvas.height = SH;
+const ctx = canvas.getContext("2d");
+const c = new Cairo(ctx);
+const { ease, clamp, lerp, hexc } = GK;
+// Design space: 1920×1080 for landscape, 1080×1920 for portrait.
+const VW = portrait ? 1080 : 1920, VH = portrait ? 1920 : 1080, unit = SW / VW;
+const FEET = 1035;
+// Portrait sees the middle of the 16:9 world, a little enlarged, feet low.
+const WORLD = portrait ? { k: 1.3, cx: 960, feetY: 1660 } : { k: 1, cx: 960, feetY: FEET };
+// Overlays read at phone size: drawn larger in portrait.
+const OVS = portrait ? 1.3 : 1;
+const BOOST = { tag: 1.35, stamp: 1.35, bubble: 1.3, think: 1.3, icon: 1.25 };
+
+const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9%$]+/g, "");
+const SET_NAMES = { apt: "apt", home: "apt", apartment: "apt", living: "apt", bedroom: "night", night: "night", office: "office", work: "office",
+  street: "street", city: "street", town: "street", stage: "stage", dinner: "dinner", kitchen: "dinner", table: "dinner",
+  plain: "plain", abstract: "plain", rooftop: "roof", roof: "roof", sunset: "roof" };
+const PLAIN = { dusk: ["4a2e52", "160c1c"], night: ["2e3a5a", "0c1020"], day: ["3a5a7a", "101a28"], gold: ["5a3a2a", "1a100a"] };
+
+// ---- sets (from money_explainer.py)
+function set_apt(t, mood) {
+  const m = GK.MOODS[mood] || GK.MOODS.dusk;
+  GK.wall(c, mood === "night" ? hexc("6a5a72") : hexc("c9a98a"), hexc("9a6a4a"));
+  GK.windowPane(c, 1180, 170, 460, 380, m, t);
+  GK.frame_pic(c, 260, 220, 170, 130, hexc("e0b070")); GK.frame_pic(c, 470, 260, 110, 150, hexc("8ab0c0"));
+  GK.lamp(c, 1760, 800); GK.couch(c, 140, 820, hexc("5a7a8a")); GK.plant(c, 1060, 800);
+}
+function set_night(t) { set_apt(t, "night"); c.set_source_rgba(0.05, 0.05, 0.15, 0.25); c.paint(); }
+function set_office(t, mood) {
+  const m = GK.MOODS[mood] || GK.MOODS.day;
+  GK.wall(c, hexc("b9c4cc"), hexc("6a6a72"));
+  GK.windowPane(c, 1260, 150, 520, 400, m, t);
+  for (let i = 0; i < 9; i++) { c.rectangle(1260, 160 + i * 44, 520, 6); c.set_source_rgba(0.95, 0.95, 0.95, 0.5); c.fill(); }
+  GK.frame_pic(c, 300, 230, 220, 150, hexc("e0c060"));
+  GK.rrect(c, 330, 260, 160, 90, 2); c.set_source_rgba(...hexc("7ab06a")); c.fill();
+  c.move_to(340, 340); c.line_to(380, 310); c.line_to(420, 325); c.line_to(480, 270); GK.stroke(c, 5, [1, 1, 1, 1]);
+  GK.plant(c, 140, 800); GK.desk(c, 1300, 1000);
+}
+function set_street(t, mood) {
+  const m = GK.MOODS[mood] || GK.MOODS.dusk;
+  GK.street(c, m, t); GK.ground_street(c);
+  GK.streetlamp(c, 220, mood !== "day"); GK.streetlamp(c, 1640, mood !== "day");
+}
+function set_dinner(t, mood) {
+  const m = GK.MOODS[mood] || GK.MOODS.night;
+  GK.wall(c, hexc("b98a6a"), hexc("7a5236"));
+  GK.windowPane(c, 760, 160, 400, 330, m, t);
+  GK.glow(c, 960, 120, 60, [1, 0.85, 0.5], 0.5, 5);
+  c.move_to(960, -400); c.line_to(960, 110); GK.stroke(c, 3);
+  GK.poly(c, [[900, 140], [1020, 140], [990, 100], [930, 100]]); GK.fs(c, hexc("f2d79a"));
+  GK.frame_pic(c, 260, 240, 180, 140, hexc("d0a070")); GK.frame_pic(c, 1520, 240, 160, 180, hexc("a0c0a0"));
+}
+function table_fg() {
+  GK.rrect(c, 260, 820, 1400, 40, 10); GK.fs(c, hexc("9a6a44"));
+  GK.rrect(c, 290, 860, 1340, 400, 0); GK.fs(c, hexc("7a4e30"));
+  for (const x of [520, 900, 1300]) { c.save(); c.translate(x, 818); c.scale(1, 0.3); c.new_sub_path(); c.arc(0, 0, 70, 0, 6.3); c.restore(); GK.fs(c, [0.97, 0.96, 0.93, 1]); }
+}
+function set_roof(t, mood) {
+  const m = GK.MOODS[mood] || GK.MOODS.dusk;
+  GK.sky(c, m); GK.sun(c, GK.W * 0.55, 700, 200, m); GK.stars(c, 0.25); GK.skyline(c, 860, m, t, true);
+  c.rectangle(-600, 860, GK.W + 1200, GK.H + 800); c.set_source_rgb(0.1, 0.06, 0.11); c.fill();
+  for (const x of [200, 1500]) { GK.rrect(c, x, 790, 120, 70, 4); c.set_source_rgb(0.1, 0.06, 0.11); c.fill(); }
+}
+function drawSet(name, mood, t) {
+  switch (name) {
+    case "apt": return set_apt(t, mood);
+    case "night": return set_night(t);
+    case "office": return set_office(t, mood);
+    case "street": return set_street(t, mood);
+    case "stage": return GK.stage(c, t);
+    case "dinner": return set_dinner(t, mood);
+    case "roof": return set_roof(t, mood);
+    default: { const p = PLAIN[mood] || PLAIN.dusk; return GK.plain(c, p[0], p[1], GK.W, GK.H); }
+  }
+}
+
+// ---- timing: an overlay pops on the word it names, else staggered
+function wordTime(shot, word, fallback) {
+  const want = norm(word);
+  if (want) for (const w of shot.words || []) { const n = norm(w.w); if (n && (n === want || n.startsWith(want) || want.startsWith(n) && n.length > 3)) return Math.max(0, w.s - shot.start); }
+  return fallback;
+}
+
+// ---- shot model: normalise what the planner wrote
+const CASTS = Object.keys(GK.CAST), POSE_NAMES = Object.keys(GK.POSES), EXPR_NAMES = Object.keys(GK.EXPR);
+function prepare(raw, index) {
+  const s = Object.assign({}, raw);
+  s.len = Math.max(0.3, s.end - s.start);
+  s.set = SET_NAMES[String(s.set || "").toLowerCase()] || (s.set === undefined ? ["apt", "street", "office", "night"][index % 4] : "plain");
+  s.mood = GK.MOODS[s.mood] ? s.mood : (s.set === "night" ? "night" : "dusk");
+  let cast = Array.isArray(s.cast) ? s.cast : (s.cast ? [s.cast] : []);
+  cast = cast.slice(0, portrait ? 2 : 3).map((ch) => (typeof ch === "string" ? { who: ch } : ch || {})).map((ch) => ({
+    who: CASTS.includes(ch.who) ? ch.who : "you",
+    pose: POSE_NAMES.includes(ch.pose) ? ch.pose : "idle",
+    expr: EXPR_NAMES.includes(ch.expr) ? ch.expr : "neutral",
+    gesture: POSE_NAMES.includes(ch.gesture) ? ch.gesture : null,
+    feeling: EXPR_NAMES.includes(ch.feeling) ? ch.feeling : null,
+    gestureAt: ch.gestureWord ? wordTime(s, ch.gestureWord, s.len * 0.45) : s.len * 0.45,
+  }));
+  let ov = Array.isArray(s.overlays) ? s.overlays : (s.overlay ? [s.overlay] : []);
+  ov = ov.filter((o) => o && o.kind).slice(0, 4).map((o, i) => Object.assign({}, o, {
+    // Every pop-in stays up at least 0.9 s; panels that build in steps start early.
+    at: Math.max(0.12, Math.min(o.kind === "versus" || o.kind === "list" ? 0.3 : s.len - 0.9, wordTime(s, o.word, 0.25 + i * 0.7))),
+    text: String(o.text || "").slice(0, 60), sub: o.sub ? String(o.sub).slice(0, 40) : null,
+  }));
+  // A list or a two-card comparison takes the stage: one character at most.
+  if (ov.some((o) => o.kind === "list" || o.kind === "versus") && cast.length > 1) cast = cast.slice(0, 1);
+  s.castL = cast; s.ov = ov;
+  s.zoom = index === 0 ? [1.0, 1.2] : [1.0, 1.12];
+  layout(s);
+  return s;
+}
+
+// ---- layout: characters, then overlays into free zones
+function charSlots(n, hasPanel) {
+  if (!portrait) {
+    if (hasPanel) return [{ x: 1450, s: 1.25, flip: true }];
+    return [[{ x: 960, s: 1.3 }], [{ x: 620, s: 1.25 }, { x: 1300, s: 1.25, flip: true }], [{ x: 480, s: 1.15 }, { x: 960, s: 1.18 }, { x: 1440, s: 1.15, flip: true }]][Math.max(0, n - 1)] || [];
+  }
+  if (hasPanel) return [{ x: 960, s: 1.05 }];
+  return [[{ x: 960, s: 1.25 }], [{ x: 720, s: 1.1 }, { x: 1200, s: 1.1, flip: true }]][Math.max(0, n - 1)] || [];
+}
+// Screen position (design units) of a world point.
+function toScreen(x, y) { return portrait ? [(x - WORLD.cx) * WORLD.k + VW / 2, (y - FEET) * WORLD.k + WORLD.feetY] : [x, y]; }
+function headY(ch) { const chibi = GK.CAST[ch.who].chibi; return FEET - (chibi ? 560 * 0.62 : 470) * ch.s; }
+
+function layout(s) {
+  const panel = s.ov.some((o) => o.kind === "list" || o.kind === "versus");
+  const slots = charSlots(s.castL.length, panel && s.ov.some((o) => o.kind === "list"));
+  if (s.ov.some((o) => o.kind === "versus")) s.castL = [];
+  s.castL.forEach((ch, i) => Object.assign(ch, slots[i] || slots[0]));
+  const taken = [];
+  const free = (b) => !taken.some((t) => !(b.x1 < t.x0 || b.x0 > t.x1 || b.y1 < t.y0 || b.y0 > t.y1));
+  // Faces and bodies count as taken, so overlays never cover them.
+  for (const ch of s.castL) {
+    const [hx, hy] = toScreen(ch.x, headY(ch) - 20), r = 90 * ch.s * (portrait ? WORLD.k : 1);
+    // Head, plus room for raised or pointing arms.
+    taken.push({ x0: hx - r * 1.9, x1: hx + r * 1.9, y0: hy - r * 1.6, y1: hy + r });
+    const [, fy] = toScreen(ch.x, FEET);
+    taken.push({ x0: hx - r * 1.2, x1: hx + r * 1.2, y0: hy, y1: fy });
+  }
+  const top = portrait ? VH * P.safeTop + 10 : 40;
+  for (const o of s.ov) {
+    o.boost = BOOST[o.kind] || 1;
+    const r0 = sizeOf(o), raw = { w: r0.w * o.boost, h: r0.h * o.boost };
+    const speaker = s.castL[Math.min(s.castL.length - 1, Math.max(0, (o.who | 0)))];
+    let pref = [];
+    if (portrait) {
+      if ((o.kind === "bubble" || o.kind === "think") && speaker) {
+        const [hx, hy] = toScreen(speaker.x, headY(speaker));
+        pref = [[clamp(hx, 300, VW - 300), hy - 110 - raw.h * OVS / 2]];
+      }
+    } else {
+      const hx = speaker ? speaker.x : 960;
+      pref = {
+        bubble: [[hx, headY(speaker || { who: "you", s: 1.25 }) - 170]], think: [[hx, headY(speaker || { who: "you", s: 1.25 }) - 170]],
+        tag: [[hx, 250], [hx < 960 ? hx + 360 : hx - 360, 300]], bigword: [[960, 210], [960, 330]], caption: [[960, 150]],
+        stamp: [[hx + (hx > 960 ? -320 : 320), 470], [960, 180]], counter: [[640, 420], [1280, 420], [960, 360]],
+        icon: [[420, 430], [1500, 430], [960, 300]], list: [[660, 500]], versus: [[960, 480]],
+      }[o.kind] || [[960, 260]];
+    }
+    // Then a grid: portrait fills from a fifth of the way down, centre first;
+    // landscape tries points nearest the preferred one.
+    const grid = [];
+    for (let y = 60; y < VH * (portrait ? 0.62 : 0.9); y += 30) for (let x = 60; x < VW - 60; x += 40) grid.push([x, y]);
+    const anchor = pref[0] || [VW * 0.46, VH * 0.2];
+    grid.sort((p, q) => portrait
+      ? (Math.abs(p[1] - VH * 0.22) + Math.abs(p[0] - VW * 0.46) * 0.6) - (Math.abs(q[1] - VH * 0.22) + Math.abs(q[0] - VW * 0.46) * 0.6)
+      : Math.hypot(p[0] - anchor[0], p[1] - anchor[1]) - Math.hypot(q[0] - anchor[0], q[1] - anchor[1]));
+    const cands = pref.concat(grid);
+    // Shrink a crowded overlay before letting it overlap.
+    let pos = null, k = 1;
+    for (const kk of [1, 0.82, 0.68]) {
+      const w = raw.w * OVS * kk, h = raw.h * OVS * kk;
+      for (const [x, y] of cands) {
+        const b = { x0: x - w / 2, x1: x + w / 2, y0: y - h / 2, y1: y + h / 2 };
+        if (b.x0 >= 30 && b.x1 <= VW - 30 && b.y0 >= top && free(b)) { pos = [x, y]; break; }
+      }
+      if (pos) { k = kk; break; }
+    }
+    if (!pos) { pos = cands[0]; k = 0.68; }
+    o.k = k;
+    const size = { w: raw.w * OVS * k, h: raw.h * OVS * k };
+    o.x = pos[0]; o.y = pos[1];
+    o.box = { x0: o.x - size.w / 2, x1: o.x + size.w / 2, y0: o.y - size.h / 2, y1: o.y + size.h / 2 };
+    taken.push(o.box);
+    if (speaker && (o.kind === "bubble" || o.kind === "think")) { o.speaker = speaker; speaker.talkFrom = o.at; speaker.talkTo = s.len - 0.1; }
+  }
+}
+// Big numbers read as 700M, 1.2B; a word suffix gets a space (6 steps).
+function counterNum(o) {
+  let value = Number(String(o.value ?? "").replace(/[^0-9.\-]/g, "")) || 0, from = Number(o.from) || 0, unit = "";
+  let decimals = decimalsOf(o.value);
+  for (const [n, u] of [[1e12, "T"], [1e9, "B"], [1e6, "M"]]) {
+    if (Math.abs(value) >= n) { value /= n; from /= n; unit = u; decimals = Number.isInteger(Math.round(value * 10) / 10) && Number.isInteger(value) ? 0 : 1; break; }
+  }
+  let suffix = String(o.suffix || "");
+  if (/^[A-Za-z]/.test(suffix) && suffix.length > 1) suffix = " " + suffix;
+  return { value, from, decimals, suffix: unit + suffix };
+}
+const decimalsOf = (v) => { const m = String(v ?? "").match(/\.(\d+)/); return m ? Math.min(2, m[1].length) : 0; };
+const measure = document.createElement("canvas").getContext("2d");
+function textW(txt, size, bold = true) { measure.font = `${bold ? 700 : 400} ${size}px Poppins`; return measure.measureText(txt).width; }
+function sizeOf(o) {
+  switch (o.kind) {
+    case "tag": return { w: Math.max(textW(o.text, 38), 140, o.sub ? textW(o.sub, 20, false) : 0) + 60, h: o.sub ? 100 : 72 };
+    case "stamp": return { w: textW(o.text.toUpperCase(), 34) + 70, h: 80 };
+    case "bubble": case "think": { const lines = Math.ceil(textW(o.text, 34) / 560); return { w: Math.min(640, textW(o.text, 34)) + 90, h: lines * 44 + 56 }; }
+    case "bigword": return { w: Math.min(VW - 80, textW(o.text.toUpperCase(), portrait ? 76 : 88)), h: 110 };
+    case "caption": return { w: Math.min(VW - 80, textW(o.text, 46) + 80), h: 90 * Math.ceil(textW(o.text, 46) / (VW - 200)) };
+    case "counter": { const n = counterNum(o); return { w: textW(String(o.prefix || "") + n.value.toFixed(n.decimals) + n.suffix, 96) + 20, h: 120 }; }
+    case "icon": return { w: 200, h: 200 };
+    case "list": return { w: portrait ? 760 : 760, h: 110 + Math.min(5, (o.items || []).length) * 62 };
+    case "versus": return { w: portrait ? 900 : 1400, h: portrait ? 640 : 260 };
+    default: return { w: 300, h: 100 };
+  }
+}
+
+const shots = P.shots.length ? P.shots.map(prepare) : [prepare({ start: 0, end: P.duration, text: "", words: [] }, 0)];
+// Sounds for the host to mix, one per pop-in.
+const SFX = { tag: "pop", icon: "pop", bubble: "pop", think: "pop", stamp: "thump", bigword: "whoosh", caption: "whoosh", counter: "tick", list: "tick", versus: "whoosh" };
+window.EV = shots.flatMap((s) => s.ov.map((o) => ({ t: s.start + o.at, sfx: SFX[o.kind] || "pop", gain: o.kind === "stamp" ? -11 : -15 })));
+
+function shotAt(t) {
+  let lo = 0, hi = shots.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (shots[mid].start <= t) lo = mid; else hi = mid - 1; }
+  return shots[lo];
+}
+
+// ---- drawing
+function drawChar(ch, t, lt, seed) {
+  c.save(); c.translate(ch.x, FEET); c.scale(ch.s, ch.s);
+  c.save(); c.scale(1, 0.16); c.new_sub_path(); c.arc(0, 0, 110, 0, 6.3); c.set_source_rgba(0, 0, 0, 0.22); c.fill(); c.restore();
+  let p1 = ch.pose, p2 = null, k = 0;
+  if (ch.gesture && lt >= ch.gestureAt) { const kk = ease((lt - ch.gestureAt) / 0.45); if (kk < 1) { p2 = ch.gesture; k = kk; } else p1 = ch.gesture; }
+  let ex = (ch.feeling && lt >= ch.gestureAt) ? ch.feeling : ch.expr;
+  const blink = ((t + seed * 1.37) % 3.6) < 0.13;
+  if (ch.talkFrom !== undefined && lt >= ch.talkFrom && lt <= ch.talkTo && Math.floor(lt * 8) % 2 === 0) ex = Object.assign({}, GK.EXPR[ex], { mouth_o: true });
+  GK.character(c, ch.who, t, p1, ex, blink, !!ch.flip, p2, k, seed, ch.sil);
+  c.restore();
+}
+function drawOverlay(o, lt, s) {
+  const t1 = s.len + 1;
+  switch (o.kind) {
+    case "tag": return GK.tag(c, lt, o.at, o.x, o.y, o.text.toUpperCase(), o.sub, o.x > VW / 2 ? 0.04 : -0.05);
+    case "stamp": return GK.stamp(c, lt, o.at, o.x, o.y, o.text.toUpperCase(), o.x > VW / 2 ? -0.07 : 0.07);
+    case "bigword": return GK.bigword(c, lt, o.at, o.x, o.y + 30, o.text.toUpperCase(), portrait ? 76 : 88, o.color === "red" ? [1, 0.6, 0.55, 1] : o.color === "white" ? [1, 1, 1, 1] : [1, 0.86, 0.35, 1], -0.03, null, VW - 100);
+    case "caption": return GK.caption(c, lt, o.at, t1, o.text, o.x, o.y, 46, [1, 1, 1, 1], VW - 200);
+    case "counter": { const n = counterNum(o); return GK.counter(c, lt, o.at, s.len, o.x, o.y + 40, n.from, n.value, o.prefix || "", n.suffix, 96, undefined, n.decimals); }
+    case "icon": return GK.icon(c, lt, o.at, o.x, o.y, GK.ICONS.includes(o.icon) ? o.icon : "question", 1.0);
+    case "bubble": case "think": {
+      let tip = null;
+      if (o.speaker) { const [hx, hy] = toScreen(o.speaker.x, headY(o.speaker)); tip = [(hx - o.x) / (OVS * o.k * o.boost), (hy - o.y - 30) / (OVS * o.k * o.boost)]; }
+      return GK.bubble(c, lt, o.at, s.len - 0.05, o.x, o.y, o.text, tip, 34, 560, o.kind === "think");
+    }
+    case "list": return qlist(lt, o.x, o.y, o.text.toUpperCase(), (o.items || []).slice(0, 5), o.at, s, (o.box.x1 - o.box.x0) / (OVS * o.k * o.boost));
+    case "versus": return versus(lt, o, s);
+  }
+}
+function qlist(lt, x, y, title, items, t0, s, w) {
+  if (lt < t0) return;
+  const sc = GK.pop(lt, t0, 0.32), h = 110 + items.length * 62;
+  c.save(); c.translate(x, y); c.rotate(-0.025); c.scale(GK.S(sc), GK.S(sc));
+  GK.shadow_rect(c, -w / 2, -h / 2, w, h, 10);
+  GK.rrect(c, -w / 2, -h / 2, w, h, 10); GK.fs(c, hexc("f6ecd6"), 4);
+  GK.text_c(c, title, 0, -h / 2 + 62, 38);
+  c.move_to(-w / 2 + 40, -h / 2 + 84); c.line_to(w / 2 - 40, -h / 2 + 84); GK.stroke(c, 2.5);
+  items.forEach((it, i) => {
+    const item = typeof it === "string" ? { text: it } : it;
+    const tt = wordTime(s, item.word, t0 + 0.5 + i * 0.6), k = clamp((lt - tt) / 0.25);
+    if (k <= 0) return;
+    const yy = -h / 2 + 140 + i * 62;
+    GK.font(c, 31, false); c.move_to(-w / 2 + 96, yy); c.set_source_rgba(...GK.LINE.slice(0, 3), k); c.show_text(String(item.text || "").slice(0, 44));
+    const ms = GK.back_out((lt - tt) / 0.3);
+    c.save(); c.translate(-w / 2 + 58, yy - 11); c.scale(GK.S(ms), GK.S(ms));
+    const mark = item.mark;
+    if (mark === "check") { c.new_sub_path(); c.arc(0, 0, 20, 0, 6.3); c.set_source_rgba(...hexc("5a9a4a")); c.fill(); c.move_to(-9, 0); c.line_to(-2, 8); c.line_to(10, -8); GK.stroke(c, 5, [1, 1, 1, 1]); }
+    else if (mark === "x") { c.new_sub_path(); c.arc(0, 0, 20, 0, 6.3); c.set_source_rgba(...hexc("c4403a")); c.fill(); c.move_to(-8, -8); c.line_to(8, 8); c.move_to(8, -8); c.line_to(-8, 8); GK.stroke(c, 5, [1, 1, 1, 1]); }
+    else if (mark === "q") { c.new_sub_path(); c.arc(0, 0, 20, 0, 6.3); c.set_source_rgba(...hexc("e0a030")); c.fill(); GK.text_c(c, "?", 0, 11, 30, [1, 1, 1, 1]); }
+    else { c.new_sub_path(); c.arc(0, 0, 7, 0, 6.3); c.set_source_rgba(...GK.LINE); c.fill(); }
+    c.restore();
+  });
+  c.restore();
+}
+function versus(lt, o, s) {
+  const a = o.text, b = o.sub || "";
+  const tB = Math.min(wordTime(s, o.word2, o.at + 1.2), Math.max(o.at + 0.4, s.len - 0.9));
+  const cards = portrait ? [[o.x, o.y - 170, a, o.at, hexc("f6ecd6")], [o.x, o.y + 170, b, tB, hexc("f3c9b8")]]
+    : [[o.x - 400, o.y, a, o.at, hexc("f6ecd6")], [o.x + 400, o.y, b, tB, hexc("f3c9b8")]];
+  cards.forEach(([x, y, txt, tt, col], i) => {
+    if (lt < tt) return;
+    const sc = GK.pop(lt, tt, 0.32), lines = GK.wrap(c, txt, 40, 440), h = lines.length * 52 + 60;
+    c.save(); c.translate(x, y); c.rotate(i === 0 ? -0.03 : 0.03); c.scale(GK.S(sc), GK.S(sc));
+    GK.shadow_rect(c, -260, -h / 2, 520, h, 14); GK.rrect(c, -260, -h / 2, 520, h, 14); GK.fs(c, col, 4);
+    lines.forEach((l, j) => GK.text_c(c, l, 0, -h / 2 + 70 + j * 52, 40));
+    c.restore();
+  });
+  if (lt > o.at + 0.4) {
+    const k = ease((lt - o.at - 0.4) / 0.5);
+    if (portrait) { c.move_to(o.x, o.y - 70); c.line_to(o.x, lerp(o.y - 70, o.y + 50, k)); GK.stroke(c, 10, [1, 1, 1, 1]); if (k > 0.95) { GK.poly(c, [[o.x, o.y + 72], [o.x - 22, o.y + 42], [o.x + 22, o.y + 42]]); c.set_source_rgb(1, 1, 1); c.fill(); } }
+    else { c.move_to(o.x - 120, o.y); c.line_to(lerp(o.x - 120, o.x + 110, k), o.y); GK.stroke(c, 10, [1, 1, 1, 1]); if (k > 0.95) { GK.poly(c, [[o.x + 130, o.y], [o.x + 100, o.y - 22], [o.x + 100, o.y + 22]]); c.set_source_rgb(1, 1, 1); c.fill(); } }
+  }
+}
+
+function render(t) {
+  const s = shotAt(t), lt = t - s.start;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+  c.set_source_rgb(0, 0, 0); c.paint();
+  const z = lerp(s.zoom[0], s.zoom[1], ease(lt / s.len));
+  // World camera: slow push-in and drift, with parallax by depth.
+  const focus = s.castL.length ? [s.castL.reduce((a, ch) => a + ch.x, 0) / s.castL.length, FEET - 260] : [960, 560];
+  const cam = (depth) => {
+    ctx.setTransform(unit, 0, 0, unit, 0, 0);
+    if (portrait) { c.translate(VW / 2, WORLD.feetY); c.scale(WORLD.k); c.translate(-WORLD.cx, -FEET); }
+    const zz = 1 + (z - 1) * depth;
+    c.translate(focus[0], focus[1]); c.scale(zz, zz); c.translate(-focus[0] - lt * 5 * depth, -focus[1]);
+  };
+  c.save(); cam(0.6); drawSet(s.set, s.mood, t); c.restore();
+  c.save(); cam(1.0);
+  s.castL.forEach((ch, i) => drawChar(Object.assign(ch, { sil: !!s.silhouette }), t, lt, i + Math.floor(ch.x)));
+  if (s.set === "dinner") table_fg();
+  c.restore();
+  ctx.setTransform(unit, 0, 0, unit, 0, 0);
+  const m = GK.MOODS[s.mood] || GK.MOODS.dusk;
+  GK.dust(c, t, m.dust, VW, VH);
+  GK.vignette(c, 0.6, VW, VH);
+  // Overlays stay where layout put them (inside the frame, off faces).
+  c.save();
+  for (const o of s.ov) {
+    if (OVS * o.k * o.boost === 1) { drawOverlay(o, lt, s); continue; }
+    c.save(); c.translate(o.x, o.y); c.scale(OVS * o.k * o.boost); c.translate(-o.x, -o.y); drawOverlay(o, lt, s); c.restore();
+  }
+  c.restore();
+  // Quick dip between shots, a fade in at the start and out at the end.
+  let f = 0;
+  if (s !== shots[0]) f = Math.max(f, 0.7 * (1 - ease(lt / 0.16)));
+  f = Math.max(f, 1 - ease(t / 0.4), ease((t - (P.duration - 0.7)) / 0.7));
+  if (f > 0) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = `rgba(0,0,0,${f})`; ctx.fillRect(0, 0, SW, SH); }
+}
+
+window.TEXTS = (t) => {
+  const s = shotAt(t), lt = t - s.start;
+  return s.ov.filter((o) => lt >= o.at).map((o, i) => ({ id: `${s.start.toFixed(2)}-${i}`, text: o.text,
+    x0: o.box.x0 * unit, y0: o.box.y0 * unit, x1: o.box.x1 * unit, y1: o.box.y1 * unit }));
+};
+window.DUR = P.duration;
+window.render = render;
+document.fonts.load('700 40px "Poppins"').then(() => document.fonts.load('400 40px "Poppins"')).then(() => {
+  // Layout measured text before the font arrived: lay out again.
+  for (const s of shots) layout(s);
+  render(0);
+  window.READY = true;
+});
+</script>
+</body></html>

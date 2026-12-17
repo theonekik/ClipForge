@@ -12,7 +12,8 @@
 //   clipforge looks                                                    installed faceless looks
 //   clipforge faceless <project.clipforge> <script.txt> --look id [--formats 16:9,9:16]
 //            [--voice engine:voice] [--captions pop|clean|off] [--music file] [--motion corporate]
-//            new faceless project: chapters, voice track, shots
+//            new faceless project: chapters, voice track, shots, designed by the planning model (--no-design to skip)
+//   clipforge design <project.clipforge> [--shots 3,4,9]              re-design shots with the planning model
 import AVFoundation
 import ClipForgeCore
 import Foundation
@@ -39,6 +40,34 @@ if args.first == "models" {
         print("\(m.id.padding(toLength: 24, withPad: " ", startingAt: 0)) \(m.isReady ? "ready " : (m.enabled ? "no key" : "off   ")) \(m.vision ? "vision" : "text  ") \(m.model)")
     }
     for t in ModelTask.allCases { print("\(t.label): \(settings.taskModels[t.rawValue] ?? "-")") }
+    exit(0)
+}
+if args.first == "look-stills" {
+    // clipforge look-stills <look> <params.json> <out-prefix> [--aspect 9:16] t1 t2 …
+    // QC contact frames of a film look from hand-written params.
+    guard args.count >= 5, let root = LookCatalog.locateRoot() else { print("usage: look-stills <look> <params.json> <out-prefix> [--aspect 9:16] t…"); exit(2) }
+    let looks = LookCatalog(root: root)
+    guard let look = looks.look(args[1]), let page = look.page else { print("unknown film look"); exit(2) }
+    let params = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[2]))) as? [String: Any] ?? [:]
+    let aspect = option("--aspect").flatMap { a in AspectPreset.allCases.first { $0.shortLabel == a } } ?? .landscape16x9
+    let times = args.dropFirst(4).compactMap(Double.init)
+    let prefix = args[3]
+    Spike.run {
+        let format = aspect.format(fps: 30)
+        var p = params
+        p["width"] = format.width; p["height"] = format.height
+        let r = TemplateRenderer(format: format)
+        _ = try await r.load(page: looks.folder(look.id).appendingPathComponent(page), servedFrom: root.deletingLastPathComponent(), params: p)
+        for t in times {
+            let image = try await r.frame(at: t)
+            let url = URL(fileURLWithPath: "\(prefix)-\(String(format: "%05.2f", t)).png")
+            Spike.writePNG(image, to: url)
+            print(url.path)
+            for box in try await r.texts(at: t) { print("   ", box) }
+        }
+        let ev = try await r.events()
+        print("events: \(ev.count)")
+    }
     exit(0)
 }
 if args.first == "looks" {
@@ -249,6 +278,17 @@ Spike.run {
         print(String(format: "exported %@ in %.1f s, peak app memory %.0f MB", url.path,
                      Date().timeIntervalSince(t0), MemoryProbe.footprintMB()))
 
+    case "design":
+        var project = try package.load()
+        guard var plan = project.faceless, let looksRoot = LookCatalog.locateRoot(),
+              let look = LookCatalog(root: looksRoot).look(plan.look) else { print("not a faceless project"); exit(2) }
+        let only = option("--shots").map { Set($0.split(separator: ",").compactMap { Int($0).map { $0 - 1 } }) }
+        let report = try await ShotDesigner(look: look, templates: catalog, settings: settings)
+            .design(&plan, title: project.title, only: only) { print("  \($0)") }
+        print(report)
+        project.faceless = plan
+        try package.save(project)
+
     case "faceless":
         guard args.count >= 3, let lookID = option("--look") else {
             print("usage: faceless <project> <script.txt> --look id [--formats 16:9,9:16] [--voice engine:voice]"); exit(2)
@@ -285,6 +325,13 @@ Spike.run {
         let range = look.shotRange(for: project.aspect)
         plan.shots = ShotPlanner.plan(track, minSeconds: range.min, maxSeconds: range.max)
         ShotFiller.fill(&plan, look: look)
+        if !args.contains("--no-design") {
+            do {
+                let report = try await ShotDesigner(look: look, templates: catalog, settings: settings)
+                    .design(&plan, title: project.title) { print("  \($0)") }
+                print("  \(report)")
+            } catch { print("  shot design skipped: \(error)") }
+        }
         project.faceless = plan
         try package.save(project)
         package.pruneMedia(keeping: project)
