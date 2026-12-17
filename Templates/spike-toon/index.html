@@ -1,0 +1,99 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Toon 3D spike</title>
+<style>html,body{margin:0;overflow:hidden;background:#9fd3f0}canvas{display:block}</style>
+</head><body>
+<script type="module">
+// F0 spike: a blocky toon world in three.js, drawn for whatever frame size the
+// host gives (9:16 or 16:9), seekable to any t, no clock and no randomness.
+import * as THREE from '/runtime/vendor/three.module.min.js';
+
+const W = innerWidth, H = innerHeight, portrait = H > W;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#9fd3f0');
+scene.fog = new THREE.Fog('#9fd3f0', 30, 70);
+// A narrow frame sees about half as much sideways: widen the lens (roblox-reels rule).
+const camera = new THREE.PerspectiveCamera(portrait ? 58 : 42, W / H, 0.1, 200);
+
+const steps = new Uint8Array([60, 140, 255]);
+const ramp = new THREE.DataTexture(steps, 3, 1, THREE.RedFormat);
+ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+const toon = (c) => new THREE.MeshToonMaterial({ color: c, gradientMap: ramp });
+const inkMat = new THREE.MeshBasicMaterial({ color: '#1d1a22', side: THREE.BackSide });
+
+function block(w, h, d, color, x, y, z, parent = scene) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const m = new THREE.Mesh(g, toon(color));
+  const o = new THREE.Mesh(g, inkMat); o.scale.setScalar(1.06); m.add(o);
+  m.position.set(x, y, z); parent.add(m); return m;
+}
+
+scene.add(new THREE.HemisphereLight('#ffffff', '#6a8f5a', 1.4));
+const sun = new THREE.DirectionalLight('#fff4dd', 2.2); sun.position.set(6, 12, 8); scene.add(sun);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), toon('#7cc46a'));
+ground.rotation.x = -Math.PI / 2; scene.add(ground);
+// A small town: deterministic placement from a hash, not Math.random.
+const hash = (n) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
+const colors = ['#f2b84b', '#e86f5a', '#6fa8dc', '#f6f0e0', '#9b7fd1'];
+for (let i = 0; i < 18; i++) {
+  const ang = i / 18 * Math.PI * 2, r = 12 + hash(i) * 10;
+  const h = 2 + hash(i + 7) * 4;
+  block(3, h, 3, colors[i % colors.length], Math.cos(ang) * r, h / 2, Math.sin(ang) * r);
+}
+
+// The hero: original blocky figure (no game's avatar).
+const hero = new THREE.Group(); scene.add(hero);
+const body = block(1.2, 1.4, 0.7, '#3d7be0', 0, 2.1, 0, hero);
+const head = block(1.0, 1.0, 1.0, '#ffd8a8', 0, 3.35, 0, hero);
+const legL = block(0.55, 1.3, 0.6, '#2b2f45', -0.3, 0.75, 0, hero);
+const legR = block(0.55, 1.3, 0.6, '#2b2f45', 0.3, 0.75, 0, hero);
+const armL = block(0.45, 1.3, 0.5, '#ffd8a8', -0.9, 2.1, 0, hero);
+const armR = block(0.45, 1.3, 0.5, '#ffd8a8', 0.9, 2.1, 0, hero);
+const hat = block(1.2, 0.3, 1.2, '#e2403a', 0, 4.0, 0, hero);
+// Drawn face on a canvas texture.
+const fc = document.createElement('canvas'); fc.width = fc.height = 128;
+const fx = fc.getContext('2d');
+const face = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(fc), transparent: true }));
+face.position.set(0, 0, 0.51); head.add(face);
+function drawFace(blink, smile) {
+  fx.clearRect(0, 0, 128, 128); fx.fillStyle = '#1d1a22';
+  const eh = blink ? 3 : 16;
+  fx.fillRect(34, 50 - eh / 2, 12, eh); fx.fillRect(82, 50 - eh / 2, 12, eh);
+  fx.lineWidth = 7; fx.lineCap = 'round'; fx.strokeStyle = '#1d1a22';
+  fx.beginPath(); fx.arc(64, 74, 20, 0.15 * Math.PI, (0.85) * Math.PI); if (!smile) { fx.beginPath(); fx.moveTo(48, 88); fx.lineTo(80, 88); } fx.stroke();
+  face.material.map.needsUpdate = true;
+}
+
+const ss = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * x * (x * (x * 6 - 15) + 10); }; // smootherstep
+const DUR = 10;
+function render(t) {
+  // Walk in a circle, bob, swing limbs.
+  const a = t * 0.35;
+  hero.position.set(Math.cos(a) * 4, 0, Math.sin(a) * 4);
+  hero.rotation.y = -a;
+  const sw = Math.sin(t * 6) * 0.6;
+  legL.rotation.x = sw; legR.rotation.x = -sw; armL.rotation.x = -sw; armR.rotation.x = sw;
+  body.position.y = 2.1 + Math.abs(Math.sin(t * 6)) * 0.08;
+  // Impact on the word at 5 s: hat pops up with a 7-frame kick.
+  const k = t - 5; hat.position.y = 4.0 + (k > 0 && k < 0.6 ? Math.sin(k / 0.6 * Math.PI) * 1.2 : 0);
+  drawFace((t % 3.1) < 0.12, t > 5);
+  // Camera glides between two framings, never static.
+  const g = ss(t / DUR);
+  const dist = portrait ? 8 : 10;
+  const ca = a + 0.9 - g * 0.6;
+  camera.position.set(hero.position.x + Math.cos(ca) * dist, 3.2 + g * 1.5, hero.position.z + Math.sin(ca) * dist);
+  camera.lookAt(hero.position.x, 2.4, hero.position.z);
+  renderer.render(scene, camera);
+}
+
+window.render = render; window.DUR = DUR;
+render(0);
+window.READY = true;
+</script>
+</body></html>

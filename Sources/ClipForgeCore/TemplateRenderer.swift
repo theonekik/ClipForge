@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// Output frame geometry in pixels.
@@ -40,11 +41,13 @@ public final class TemplateRenderer: NSObject, WKNavigationDelegate {
     private let window: NSWindow
     private let webView: WKWebView
     private var navigation: CheckedContinuation<Void, Error>?
+    private let pages = PageSchemeHandler()
 
     public init(format: RenderFormat) {
         self.format = format
         let config = WKWebViewConfiguration()
         config.suppressesIncrementalRendering = true
+        config.setURLSchemeHandler(pages, forURLScheme: PageSchemeHandler.scheme)
         webView = WKWebView(frame: .zero, configuration: config)
         window = NSWindow(contentRect: .zero, styleMask: [.borderless],
                           backing: .buffered, defer: false)
@@ -79,9 +82,32 @@ public final class TemplateRenderer: NSObject, WKNavigationDelegate {
         webView.pageZoom = 1 / scale
     }
 
+    /// Loads a page served from `root` as if `root` were a web server's top
+    /// folder, so absolute paths (`/core/lib.js`) and ES modules resolve. This
+    /// is how Lemo-Opuscar pages and Studio films are loaded. `query` reaches
+    /// the page as `location.search`.
+    @discardableResult
+    public func load(page: URL, servedFrom root: URL, query: String? = nil, params: [String: Any] = [:],
+                     transparent: Bool = false, timeout: Duration = .seconds(60)) async throws -> Double {
+        pages.root = root.standardizedFileURL
+        let relative = page.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count)
+        var components = URLComponents()
+        components.scheme = PageSchemeHandler.scheme
+        components.host = "page"
+        components.path = relative.hasPrefix("/") ? String(relative) : "/" + relative
+        if let query, !query.isEmpty { components.query = query }
+        guard let url = components.url else { throw RenderError.templateNotReady("bad page path \(page.path)") }
+        return try await open(url, isFile: false, root: root, params: params, transparent: transparent, timeout: timeout)
+    }
+
     /// Loads a template and returns its duration in seconds.
     @discardableResult
     public func load(template: URL, root: URL, params: [String: Any], transparent: Bool) async throws -> Double {
+        try await open(template, isFile: true, root: root, params: params, transparent: transparent, timeout: .seconds(2))
+    }
+
+    private func open(_ url: URL, isFile: Bool, root: URL, params: [String: Any], transparent: Bool,
+                      timeout: Duration) async throws -> Double {
         var params = params
         params["transparent"] = transparent
         let json = String(data: try JSONSerialization.data(withJSONObject: params), encoding: .utf8)!
@@ -96,10 +122,12 @@ public final class TemplateRenderer: NSObject, WKNavigationDelegate {
 
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             navigation = c
-            webView.loadFileURL(template, allowingReadAccessTo: root)
+            if isFile { webView.loadFileURL(url, allowingReadAccessTo: root) }
+            else { webView.load(URLRequest(url: url)) }
         }
-        for _ in 0..<200 {
-            if try await evaluate("window.__ready === true ? 1 : 0") == 1 {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if try await evaluate(Self.readyProbe) == 1 {
                 guard let d = try await evaluate("window.__duration") else {
                     throw RenderError.templateNotReady("no __duration")
                 }
@@ -108,7 +136,37 @@ public final class TemplateRenderer: NSObject, WKNavigationDelegate {
             try await Task.sleep(for: .milliseconds(10))
         }
         let pageError = try await evaluateString("window.__error || 'no error reported'")
-        throw RenderError.templateNotReady("\(template.path): \(pageError ?? "?")")
+        throw RenderError.templateNotReady("\(url.path): \(pageError ?? "?")")
+    }
+
+    /// True once the page is ready under either contract. ClipForge templates
+    /// set `__ready`/`__seek`/`__duration`; Lemo-Opuscar pages set `READY`,
+    /// `render(t)` and `DUR`, which are mapped onto ClipForge's names here.
+    static let readyProbe = """
+        (function () {
+          if (window.__ready === true) return 1;
+          if (window.READY === true && typeof window.render === 'function') {
+            window.__seek = function (t) { window.render(t); return 0; };
+            window.__duration = Number(window.DUR) || 0;
+            window.__ready = true;
+            return 1;
+          }
+          return 0;
+        })()
+        """
+
+    /// The page's sound and cue events (`window.EV`, Lemo contract), if any.
+    public func events() async throws -> [[String: Any]] {
+        let json = try await evaluateString("JSON.stringify(window.EV || [])") ?? "[]"
+        return (try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]]) ?? []
+    }
+
+    /// Every on-screen text at `t` with its box (`window.TEXTS`, Lemo
+    /// contract), for the reading-time and safe-zone checks. Empty when the
+    /// page doesn't report text.
+    public func texts(at t: Double) async throws -> [[String: Any]] {
+        let json = try await evaluateString("JSON.stringify(typeof window.TEXTS === 'function' ? window.TEXTS(\(t)) : [])") ?? "[]"
+        return (try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]]) ?? []
     }
 
     /// Seeks the template to `seconds` and returns that frame.
@@ -158,5 +216,48 @@ public final class TemplateRenderer: NSObject, WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         self.navigation?.resume(throwing: error); self.navigation = nil
+    }
+}
+
+
+/// Serves files under one folder at `cfpage://page/…`, so a page can use
+/// absolute paths and ES modules, which `file://` loads refuse.
+final class PageSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
+    static let scheme = "cfpage"
+    var root = URL(fileURLWithPath: "/nonexistent")
+
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        guard let url = task.request.url else { return }
+        let path = url.path.removingPercentEncoding ?? url.path
+        let file = root.appendingPathComponent(String(path.drop { $0 == "/" })).standardizedFileURL
+        guard file.path.hasPrefix(root.path), let data = try? Data(contentsOf: file) else {
+            let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil)!
+            task.didReceive(response); task.didReceive(Data()); task.didFinish()
+            return
+        }
+        let mime = Self.mime(for: file)
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
+            "Content-Type": mime, "Content-Length": String(data.count), "Access-Control-Allow-Origin": "*",
+        ])!
+        task.didReceive(response)
+        task.didReceive(data)
+        task.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+
+    static func mime(for file: URL) -> String {
+        switch file.pathExtension.lowercased() {
+        case "js", "mjs": return "text/javascript"
+        case "json": return "application/json"
+        case "html", "htm": return "text/html"
+        case "css": return "text/css"
+        case "wasm": return "application/wasm"
+        case "ttf": return "font/ttf"
+        case "otf": return "font/otf"
+        case "woff2": return "font/woff2"
+        default:
+            return UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        }
     }
 }

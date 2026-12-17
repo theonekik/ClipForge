@@ -143,6 +143,31 @@ Spike.run {
         _ = try ProjectPackage.create(at: package.url, project: project)
         print("created \(package.url.path) with \(project.scenes.count) scenes, voice \(project.voice.label)")
 
+    case "voicetrack":
+        // clipforge voicetrack <project.clipforge> <script.txt> [--voice engine:voice]
+        guard args.count >= 3 else { print("usage: voicetrack <project> <script.txt> [--voice engine:voice]"); exit(2) }
+        if !FileManager.default.fileExists(atPath: package.url.path) {
+            _ = try ProjectPackage.create(at: package.url, project: Project.sample(title: "Voice track test"))
+        }
+        let script = try String(contentsOf: URL(fileURLWithPath: args[2]), encoding: .utf8)
+        let loaded = try package.load()
+        let voice = option("--voice").map(parseVoice) ?? loaded.voice
+        let t0 = Date()
+        let track = try await VoiceTrackBuilder(settings: settings).build(script: script, voice: voice, into: package) {
+            print("  \($0)")
+        }
+        let data = try JSONEncoder().encode(track)
+        try data.write(to: package.url.appendingPathComponent("voicetrack.json"))
+        print(String(format: "track %.1f s, %d words, %.0f%% heard, built in %.1f s", track.duration, track.words.count,
+                     track.heardFraction * 100, Date().timeIntervalSince(t0)))
+        for (p, start) in track.paragraphStarts.enumerated() {
+            if let first = track.words.first(where: { $0.paragraph == p }) {
+                print(String(format: "  paragraph %d starts %.2f s, first word \"%@\" at %.2f s (%@)", p + 1, start,
+                             first.text, first.start, first.heard ? "heard" : "estimated"))
+            }
+        }
+        for f in track.fallbacks { print("  fallback: \(f)") }
+
     case "narrate":
         var project = try package.load()
         if let v = option("--voice") { project.voice = parseVoice(v) }
