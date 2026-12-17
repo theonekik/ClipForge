@@ -447,7 +447,9 @@
   function counter(c, t, t0, t1, x, y, a, b, prefix = "$", suffix = "", size = 96, col = [1, 0.86, 0.35, 1], decimals = 0) {
     if (t < t0) return;
     const v = lerp(a, b, ease((t - t0) / Math.max(0.5, (t1 - t0) * 0.6))), s = pop(t, t0);
-    const txt = prefix + v.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + suffix;
+    // Years read as 2011, not 2,011.
+    const year = Number.isInteger(b) && b >= 1000 && b <= 2100;
+    const txt = prefix + v.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: !year }) + suffix;
     c.save(); c.translate(x, y); c.scale(S(s), S(s));
     font(c, size); const e = c.text_extents(txt);
     c.move_to(-e.x_advance / 2 + 5, 6); c.set_source_rgba(0, 0, 0, 0.45); c.show_text(txt);

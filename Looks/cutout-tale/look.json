@@ -30,6 +30,7 @@
     "Act the line: pick the pose and expression that fit the words (point when explaining, shrug at doubt, up for a win, shock at a surprise, think at a question) and use gesture/feeling to change them on a key word. Avoid idle and hold unless nothing else fits.",
     "Put two people on screen in at least a third of the shots, talking, reacting or disagreeing; one of them speaks in a bubble when the line is a question, a claim or a feeling.",
     "Characters move: give most shots a gesture and feeling that change on a key word (think → point, worried → shock, idle → up).",
+    "Vary framing like a film: wide to set a scene, medium for two people talking, close for a strong reaction. Never three of the same framing in a row.",
     "Every shot has at least one overlay, pinned to the word that triggers it.",
     "Change the set or mood every two or three shots, following the story (a lab or office for research, a street for people, home for personal moments, plain for pure numbers or ideas).",
     "Overlays are short: tags and stamps 1–3 words, big words up to 4, bubbles up to 8.",
@@ -42,7 +43,8 @@
     "mood": "one of: day, dusk, night, gold",
     "cast": "0 to 3 people on screen, each {\"who\": one of you, mom, dad, boss, rich, hero, friend1, friend2, kid, worker, scientist, doctor, student, elder, sheriff, boone, ruth, pip; \"pose\": one of idle, hips, cross, point, shrug, think, wave, up, sad, hold, present; \"expr\": one of neutral, happy, worried, angry, sly, think, sad, shock; optional \"gesture\" (a pose to move into mid-shot), \"feeling\" (an expr to change to), \"gestureWord\" (the word it happens on)}",
     "overlays": "0 to 3 pop-ins, each {\"kind\": tag | stamp | bubble | think | bigword | caption | counter | icon | list | versus; \"text\"; \"word\": the narration word it pops on}. tag: name or label with optional \"sub\". stamp: a verdict like SOLD OUT. bubble/think: what a cast member says or thinks, with \"who\" (cast index). bigword: up to 4 words, optional \"color\" red|white|gold. counter: \"value\", optional \"from\", \"prefix\", \"suffix\". icon: \"icon\" one of money, bag, house, heart, shield, clock, trophy, scale, question, bill, warning, phone, briefcase, gear, book, lock, handshake, brain, moon, coffee, letter, globe, chart, bulb. list: \"text\" title and \"items\" [{\"text\", \"mark\": check|x|q, \"word\"}]. versus: \"text\" one side, \"sub\" the other, \"word2\" when the second side appears.",
-    "silhouette": "true for a dramatic beat: the cast drawn as dark silhouettes (use with the rooftop set)"
+    "silhouette": "true for a dramatic beat: the cast drawn as dark silhouettes (use with the rooftop set)",
+    "framing": "wide (the whole scene), medium (waist up, for conversations) or close (one face, for a reaction or a feeling); vary it from shot to shot"
   },
   "music": "warm"
 }

@@ -142,7 +142,24 @@ function prepare(raw, index) {
   // A list or a two-card comparison takes the stage: one character at most.
   if (ov.some((o) => o.kind === "list" || o.kind === "versus") && cast.length > 1) cast = cast.slice(0, 1);
   s.castL = cast; s.ov = ov;
-  s.zoom = index === 0 ? [1.0, 1.2] : [1.0, 1.12];
+  // Someone talking needs someone to talk to: a lone speaker gets a listener.
+  const speaks = ov.some((o) => o.kind === "bubble") || /\?\s*$/.test(String(s.text || ""));
+  const panelShot = ov.some((o) => o.kind === "list" || o.kind === "versus");
+  if (cast.length === 1 && speaks && !panelShot && s.set !== "plain") {
+    const other = ["friend1", "friend2", "worker", "student", "mom", "boss"].find((w) => w !== cast[0].who);
+    cast.push({ who: other, pose: "idle", expr: "neutral", gesture: "hips", feeling: "happy", gestureAt: Math.min(s.len - 0.5, beatAt + 0.5) });
+  }
+  // Framing: wide, medium or close, from the planner or from the beat.
+  const FR = ["wide", "medium", "close"];
+  const emotional = cast.length === 1 && ["shock", "sad", "angry", "worried", "sly"].some((e) => cast[0].expr === e || cast[0].feeling === e);
+  s.framing = FR.includes(s.framing) ? s.framing
+    : !cast.length || panelShot ? "wide"
+    : emotional ? "close"
+    : cast.length > 1 ? (speaks ? "medium" : "wide")
+    : ["wide", "medium", "wide", "close"][index % 4];
+  if (!cast.length || panelShot) s.framing = "wide";
+  const Z = portrait ? { wide: [1.0, 1.08], medium: [1.14, 1.22], close: [1.42, 1.52] } : { wide: [1.0, 1.08], medium: [1.26, 1.36], close: [1.7, 1.82] };
+  s.zoom = index === 0 ? [Z[s.framing][0] + 0.02, Z[s.framing][1] + 0.2] : Z[s.framing];
   layout(s);
   return s;
 }
@@ -169,8 +186,17 @@ function layout(s) {
   const free = (b) => !taken.some((t) => !(b.x1 < t.x0 || b.x0 > t.x1 || b.y1 < t.y0 || b.y0 > t.y1));
   // Faces and bodies count as taken, so overlays never cover them.
   // Where the camera puts a world point, at the start and the end of the push-in.
-  s.focus = s.castL.length ? [s.castL.reduce((a, ch) => a + ch.x, 0) / s.castL.length, FEET - 260] : [960, 560];
+  // Wide frames the group; medium sits on the chests; close holds one face.
+  const lead = s.castL[Math.max(0, s.ov.find((o) => o.kind === "bubble" || o.kind === "think")?.who | 0)] || s.castL[0];
+  s.focus = !s.castL.length ? [960, 560]
+    : s.framing === "close" ? [lead.x, headY(lead) + 60]
+    : s.framing === "medium" ? [s.castL.reduce((a, ch) => a + ch.x, 0) / s.castL.length, FEET - 380]
+    : [s.castL.reduce((a, ch) => a + ch.x, 0) / s.castL.length, FEET - 260];
   const atZoom = (x, y, z, lt) => toScreen(s.focus[0] + (x - s.focus[0]) * z - lt * 5 * z, s.focus[1] + (y - s.focus[1]) * z);
+  s.cam = atZoom;
+  // The caption band stays clear.
+  const capY = portrait ? 0.715 : (P.captionY || 0.82);
+  taken.push({ x0: 0, x1: VW, y0: VH * capY - (portrait ? 110 : 80), y1: VH });
   for (const ch of s.castL) {
     for (const [z, lt] of [[s.zoom[0], 0], [s.zoom[1], s.len]]) {
       const [hx, hy] = atZoom(ch.x, headY(ch) - 20, z, lt), r = 90 * ch.s * z * (portrait ? WORLD.k : 1);
@@ -178,6 +204,9 @@ function layout(s) {
       taken.push({ x0: hx - r * 2.1, x1: hx + r * 2.1, y0: hy - r * 1.4, y1: hy + r });
       const [, fy] = atZoom(ch.x, FEET, z, lt);
       taken.push({ x0: hx - r * 1.3, x1: hx + r * 1.3, y0: hy, y1: fy });
+      // Arms: pointing, presenting and raised arms reach well beyond the body.
+      const reach = ["point", "present", "reach", "up", "wave", "shrug", "hips"].some((q) => ch.pose === q || ch.gesture === q);
+      if (reach) taken.push({ x0: hx - r * 3.4, x1: hx + r * 3.4, y0: hy + r * 0.2, y1: hy + r * 2.6 });
     }
   }
   const top = portrait ? VH * P.safeTop + 10 : 40;
@@ -186,11 +215,13 @@ function layout(s) {
     const r0 = sizeOf(o), raw = { w: r0.w * o.boost, h: r0.h * o.boost };
     const speaker = s.castL[Math.min(s.castL.length - 1, Math.max(0, (o.who | 0)))];
     let pref = [];
-    if (portrait) {
-      if ((o.kind === "bubble" || o.kind === "think") && speaker) {
-        const [hx, hy] = toScreen(speaker.x, headY(speaker));
-        pref = [[clamp(hx, 300, VW - 300), hy - 150 - raw.h * OVS / 2]];
-      }
+    if ((o.kind === "bubble" || o.kind === "think") && speaker) {
+      // Above the speaker's head where the camera puts it, else beside it.
+      const z1 = s.zoom[1], [hx, hy] = atZoom(speaker.x, headY(speaker), z1, s.len);
+      const r = 90 * speaker.s * z1 * (portrait ? WORLD.k : 1), w = raw.w * OVS, h = raw.h * OVS;
+      const side = hx > VW / 2 ? -1 : 1;
+      pref = [[clamp(hx, w / 2 + 40, VW - w / 2 - 40), hy - r * 1.5 - h / 2], [hx + side * (r * 2.3 + w / 2), hy - r * 0.6], [hx - side * (r * 2.3 + w / 2), hy - r * 0.6]];
+    } else if (portrait) {
     } else {
       const hx = speaker ? speaker.x : 960;
       pref = {
@@ -203,7 +234,7 @@ function layout(s) {
     // Then a grid: portrait fills from a fifth of the way down, centre first;
     // landscape tries points nearest the preferred one.
     const grid = [];
-    for (let y = 60; y < VH * (portrait ? 0.62 : 0.9); y += 30) for (let x = 60; x < VW - 60; x += 40) grid.push([x, y]);
+    for (let y = 60; y < VH * (portrait ? 0.62 : 0.74); y += 30) for (let x = 60; x < VW - 60; x += 40) grid.push([x, y]);
     const anchor = pref[0] || [VW * 0.46, VH * 0.2];
     grid.sort((p, q) => portrait
       ? (Math.abs(p[1] - VH * 0.22) + Math.abs(p[0] - VW * 0.46) * 0.6) - (Math.abs(q[1] - VH * 0.22) + Math.abs(q[0] - VW * 0.46) * 0.6)
@@ -306,7 +337,7 @@ function drawOverlay(o, lt, s) {
     case "icon": return GK.icon(c, lt, o.at, o.x, o.y, GK.ICONS.includes(o.icon) ? o.icon : "question", 1.0);
     case "bubble": case "think": {
       let tip = null;
-      if (o.speaker) { const [hx, hy] = toScreen(o.speaker.x, headY(o.speaker)); tip = [(hx - o.x) / (OVS * o.k * o.boost), (hy - o.y - 30) / (OVS * o.k * o.boost)]; }
+      if (o.speaker) { const z = lerp(s.zoom[0], s.zoom[1], ease(lt / s.len)), [hx, hy] = s.cam(o.speaker.x, headY(o.speaker) + 30 * o.speaker.s, z, lt); tip = [(hx - o.x) / (OVS * o.k * o.boost), (hy - o.y - 30) / (OVS * o.k * o.boost)]; }
       return GK.bubble(c, lt, o.at, s.len - 0.05, o.x, o.y, o.text, tip, 34, 560, o.kind === "think");
     }
     case "list": return qlist(lt, o.x, o.y, o.text.toUpperCase(), (o.items || []).slice(0, 5), o.at, s, (o.box.x1 - o.box.x0) / (OVS * o.k * o.boost));
