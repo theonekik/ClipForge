@@ -1,0 +1,11 @@
+{
+  "id": "key-points",
+  "name": "Key points",
+  "summary": "A heading and up to four numbered points that land one at a time.",
+  "headline": "title",
+  "fields": [
+    {"key": "title", "label": "Heading", "kind": "text"},
+    {"key": "points", "label": "Points", "kind": "lines", "help": "2 to 4 points, one per line, up to 6 words each."}
+  ],
+  "defaults": {"title": "Three things to know", "points": ["It renders every frame", "It runs on your Mac", "Any model can drive it"]}
+}

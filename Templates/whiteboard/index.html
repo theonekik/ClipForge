@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; }
+  body { font-family: "Marker Felt", "Chalkboard SE", "Noteworthy", "Comic Sans MS", cursive;
+         box-sizing: border-box; padding: 0 10vmin; display: flex; flex-direction: column; justify-content: center; }
+  .line { position: relative; display: inline-block; white-space: nowrap; }
+  .ink { display: inline-block; clip-path: inset(0 100% 0 0); }
+  h1 { font-size: 11vmin; font-weight: 400; margin: 0; line-height: 1.1; }
+  .under { display: block; width: 100%; height: 3vmin; overflow: visible; }
+  ul { list-style: none; margin: 5vmin 0 0; padding: 0; display: flex; flex-direction: column; gap: 3vmin; }
+  li { display: flex; align-items: center; gap: 3vmin; font-size: 7.5vmin; line-height: 1.1; }
+  li svg { flex: none; width: 6vmin; height: 6vmin; overflow: visible; }
+  .pen { position: absolute; width: 5vmin; height: 5vmin; pointer-events: none; opacity: 0; }
+</style>
+</head>
+<body>
+  <div><span class="line"><h1 class="ink" id="heading"></h1></span>
+  <svg class="under" id="under"></svg></div>
+  <ul id="list"></ul>
+  <svg class="pen" id="pen" viewBox="0 0 24 24"><path d="M3 21l3-1 12-12-2-2L4 18z" fill="currentColor"/></svg>
+<script src="../runtime/timeline.js"></script>
+<script>
+  // Whiteboard style: each line is "written" left to right (a clip wipe that
+  // follows the pen), bullets and the underline are hand-drawn strokes with a
+  // little deterministic wobble.
+  const p = Object.assign({
+    heading: "The 50/30/20 rule", points: ["50% needs", "30% wants", "20% savings"],
+    background: "#FBFAF7", ink: "#1F2A44", accent: "#E4572E", muted: "#9AA0AA",
+    transparent: false, safeTop: 0.05, safeBottom: 0.05,
+  }, CF.params);
+  const $ = (id) => document.getElementById(id);
+  const headingEl = $("heading"), listEl = $("list"), underEl = $("under"), penEl = $("pen");
+  const NS = "http://www.w3.org/2000/svg";
+  document.body.style.background = p.transparent ? "transparent" : p.background;
+  document.body.style.color = p.ink;
+  document.body.style.paddingTop = `${p.safeTop * 100}vh`;
+  document.body.style.paddingBottom = `${p.safeBottom * 100}vh`;
+  penEl.style.color = p.ink;
+  headingEl.textContent = p.heading;
+
+  // Deterministic wobble so every render of a frame is identical.
+  let seed = 7;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const wobbly = (pts, amp = 1.2) => "M" + pts.map(([x, y]) => `${(x + (rand() - .5) * amp).toFixed(2)} ${(y + (rand() - .5) * amp).toFixed(2)}`).join(" L");
+  const stroke = (svg, d, color, width) => {
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", d); path.setAttribute("fill", "none"); path.setAttribute("stroke", color);
+    path.setAttribute("stroke-width", width); path.setAttribute("stroke-linecap", "round"); path.setAttribute("stroke-linejoin", "round");
+    path.setAttribute("pathLength", 1); path.setAttribute("stroke-dasharray", 1); path.setAttribute("stroke-dashoffset", 1);
+    svg.appendChild(path); return path;
+  };
+
+  const rows = (p.points || []).slice(0, 4).map((text) => {
+    const li = document.createElement("li");
+    const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 24 24");
+    const tick = stroke(svg, wobbly([[3, 12], [6, 9], [12, 4], [18, 3], [21, 8], [21, 14], [17, 20], [10, 21], [4, 18], [3, 12]]), p.accent, 4);
+    const wrap = document.createElement("span"); wrap.className = "line";
+    const ink = document.createElement("span"); ink.className = "ink"; ink.textContent = text;
+    wrap.appendChild(ink); li.append(svg, wrap); listEl.appendChild(li);
+    return { li, tick, ink };
+  });
+  // Fit: shrink until the board fits the safe frame.
+  // Start large and shrink until the board fits: it should fill the frame,
+  // not sit small in a corner.
+  let scale = 1.8;
+  const apply = () => {
+    headingEl.style.fontSize = `${11 * scale}vmin`;
+    rows.forEach((r) => { r.li.style.fontSize = `${7.5 * scale}vmin`; });
+  };
+  const fits = () => document.body.scrollHeight <= innerHeight + 1 &&
+    [headingEl, ...rows.map((r) => r.ink)].every((e) => e.getBoundingClientRect().right <= innerWidth * 0.92);
+  apply();
+  while (!fits() && scale > 0.35) { scale *= 0.95; apply(); }
+
+  // Underline sized in real pixels so the stroke is even along its length.
+  const uw = Math.max(1, headingEl.getBoundingClientRect().width), uh = Math.max(1, underEl.clientHeight);
+  underEl.setAttribute("viewBox", `0 0 ${uw} ${uh}`);
+  underEl.style.width = uw + "px";
+  const u = (x, y) => [x * uw, y * uh];
+  const underline = stroke(underEl, wobbly([u(0, .5), u(.25, .6), u(.5, .45), u(.75, .55), u(1, .4)]), p.accent, Math.max(3, uh * .35));
+
+  const tl = new CF.Timeline();
+  const write = (el, start, dur) => tl.add(start, dur, (k) => {
+    el.style.clipPath = `inset(-20% ${(1 - k) * 100}% -20% 0)`;
+    const r = el.getBoundingClientRect();
+    penEl.style.opacity = k > 0 && k < 1 ? 1 : 0;
+    penEl.style.left = `${r.left + r.width * k}px`;
+    penEl.style.top = `${r.top + r.height * 0.55}px`;
+  }, "linear");
+  const draw = (path, start, dur) => tl.add(start, dur, (k) => path.setAttribute("stroke-dashoffset", 1 - k), "inOutCubic");
+  // Writing speed scales with text length, like a real hand.
+  const speed = (text) => Math.min(1.6, 0.35 + text.length * 0.06);
+  let t = 0.2;
+  write(headingEl, t, speed(p.heading)); t += speed(p.heading);
+  draw(underline, t, 0.45); t += 0.6;
+  rows.forEach((r, i) => {
+    draw(r.tick, t, 0.35); t += 0.35;
+    const d = speed(r.ink.textContent);
+    write(r.ink, t, d); t += d + 0.35;
+  });
+  tl.hold(t + 1.4);
+  CF.ready(tl);
+</script>
+</body>
+</html>

@@ -5,28 +5,44 @@ struct ContentView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        NavigationSplitView {
-            SceneList(model: model)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
-        } detail: {
-            HStack(spacing: 0) {
-                PreviewPane(model: model)
-                Divider()
-                Inspector(model: model)
-                    .frame(width: 330)
+        Group {
+            if model.project.kind == .talkingHead {
+                TalkingHeadWorkspace(model: model)
+            } else {
+                NavigationSplitView {
+                    SceneList(model: model)
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
+                } detail: {
+                    HStack(spacing: 0) {
+                        PreviewPane(model: model)
+                        Divider()
+                        Inspector(model: model)
+                            .frame(width: 330)
+                    }
+                }
             }
         }
         .navigationTitle(model.project.title)
-        .navigationSubtitle(model.package?.url.deletingLastPathComponent().path(percentEncoded: false) ?? "")
+        .navigationSubtitle(subtitle)
         .toolbar { toolbar }
+        .sheet(isPresented: $model.showNewVideo) { NewVideoView(model: model) }
         .alert("ClipForge", isPresented: Binding(get: { model.errorMessage != nil },
                                                   set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") { model.errorMessage = nil }
         } message: { Text(model.errorMessage ?? "") }
     }
 
+    private var subtitle: String {
+        let skill = model.currentSkill?.name ?? (model.project.kind == .talkingHead ? "Talking head" : "Explainer")
+        return "\(skill) · \(model.package?.url.deletingLastPathComponent().lastPathComponent ?? "")"
+    }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button { model.showNewVideo = true } label: { Label("New Video", systemImage: "plus.rectangle.on.rectangle") }
+                .help("Start a new video from a skill")
+        }
         ToolbarItem(placement: .principal) {
             Picker("Format", selection: $model.project.aspect) {
                 ForEach(AspectPreset.allCases) { Text($0.shortLabel).tag($0) }
@@ -35,11 +51,8 @@ struct ContentView: View {
             .help("Output format")
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Picker("Voice", selection: $model.project.voice) {
-                ForEach(model.voices, id: \.self) { Text($0.label).tag($0) }
-            }
-            .frame(minWidth: 190)
-            .help("Narration voice for the whole project")
+            if model.project.kind == .explainer {
+            VoiceMenu(model: model)
 
             Button {
                 Task { await model.narrateAll() }
@@ -49,6 +62,18 @@ struct ContentView: View {
             }
             .disabled(model.staleNarrationCount == 0 || !model.narrating.isEmpty)
             .help("Generate narration for scenes whose script or voice changed")
+
+            if let p = model.reviewProgress {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(p).font(.caption).foregroundStyle(.secondary)
+                    Button("Cancel", systemImage: "xmark.circle.fill") { model.cancelReview() }.labelStyle(.iconOnly)
+                }
+            } else {
+                Button { model.reviewFrames() } label: { Label("Review", systemImage: "eye") }
+                    .help("Ask the vision model to check every scene's frame: \(model.settings.model(for: .vision)?.name ?? "none set")")
+            }
+            }
 
             if let p = model.exportProgress {
                 HStack(spacing: 8) {
@@ -70,6 +95,40 @@ struct ContentView: View {
     }
 }
 
+/// The narration voice: every ready engine's voices, grouped by engine.
+struct VoiceMenu: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Menu {
+            ForEach(model.settings.speechEngines.filter(\.isReady)) { engine in
+                Section(engine.name) {
+                    let voices = model.engineVoices[engine.id] ?? []
+                    if voices.isEmpty || engine.defaultVoice != nil {
+                        item(VoiceChoice(engine: engine.id), "\(engine.defaultVoice ?? "Default voice") (default)")
+                    }
+                    ForEach(voices.filter { $0 != engine.defaultVoice }, id: \.self) { v in
+                        item(VoiceChoice(engine: engine.id, voice: v), v)
+                    }
+                }
+            }
+            Divider()
+            SettingsLink { Text("Speech Engines…") }
+        } label: {
+            Label(model.project.voice.label(in: model.settings), systemImage: "person.wave.2")
+                .labelStyle(.titleAndIcon)
+        }
+        .frame(minWidth: 200)
+        .help("Narration voice. If it fails, ClipForge falls back to: \(model.settings.speechFallbacks.joined(separator: " → "))")
+    }
+
+    private func item(_ choice: VoiceChoice, _ title: String) -> some View {
+        Button { model.project.voice = choice } label: {
+            if choice == model.project.voice { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
+    }
+}
+
 // MARK: - Scene list
 
 struct SceneList: View {
@@ -82,7 +141,8 @@ struct SceneList: View {
                          name: model.catalog?.manifest(scene.template)?.name ?? scene.template,
                          headline: model.headline(of: scene),
                          narrationCurrent: scene.narrationIsCurrent(voice: model.project.voice),
-                         isNarrating: model.narrating.contains(scene.id))
+                         isNarrating: model.narrating.contains(scene.id),
+                         review: model.reviews[scene.id])
                     .tag(scene.id)
                     .contextMenu {
                         Button("Delete Scene", role: .destructive) { model.selection = scene.id; model.deleteSelected() }
@@ -94,7 +154,7 @@ struct SceneList: View {
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Menu {
-                    ForEach(model.catalog?.manifests ?? []) { m in
+                    ForEach(model.catalog?.sceneManifests ?? []) { m in
                         Button(m.name) { model.addScene(template: m.id) }
                     }
                 } label: { Label("Add Scene", systemImage: "plus") }
@@ -122,6 +182,7 @@ struct SceneRow: View {
     let headline: String
     let narrationCurrent: Bool
     let isNarrating: Bool
+    let review: FrameReviewer.SceneReview?
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -138,6 +199,15 @@ struct SceneRow: View {
                         Label(String(format: "%.1f s", n.duration), systemImage: "waveform").labelStyle(.titleAndIcon)
                     } else if !narrationCurrent {
                         Label("needs narration", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                    }
+                    if scene.narration?.usedFallback == true {
+                        Image(systemName: "arrow.triangle.branch").foregroundStyle(.orange)
+                            .help("Narrated by a fallback engine")
+                    }
+                    if let review {
+                        Image(systemName: review.ok ? "eye" : "eye.trianglebadge.exclamationmark")
+                            .foregroundStyle(review.ok ? Color.secondary : Color.orange)
+                            .help(review.ok ? "Vision review passed" : "Vision review found issues")
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)

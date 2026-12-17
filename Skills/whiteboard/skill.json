@@ -1,0 +1,18 @@
+{
+  "id": "whiteboard",
+  "name": "Whiteboard",
+  "summary": "A hand-drawn, marker-on-whiteboard explainer that writes itself out as the narrator speaks.",
+  "icon": "pencil.and.scribble",
+  "mode": "explainer",
+  "status": "ready",
+  "defaultAspect": "landscape16x9",
+  "templates": ["whiteboard", "end-card"],
+  "examplePrompt": "The 50/30/20 budgeting rule in one minute",
+  "style": {"background": "#FBFAF7", "ink": "#1F2A44", "accent": "#E4572E", "muted": "#9AA0AA"},
+  "rules": [
+    "Every scene is a whiteboard: a short heading and up to 4 handwritten points.",
+    "Keep writing short: headings of 2 to 5 words, points of 2 to 6 words.",
+    "The narration explains what is being written; it never reads the board word for word.",
+    "Finish with an end card."
+  ]
+}

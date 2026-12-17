@@ -1,9 +1,15 @@
 // clipforge: headless access to the same core the app uses.
 //
-//   clipforge sample  <project.clipforge> [--voice kik-voice]
-//   clipforge narrate <project.clipforge>
+//   clipforge sample  <project.clipforge> [--voice engine:voice]   e.g. fish:kik-voice, edge, gemini:Puck
+//   clipforge narrate <project.clipforge> [--voice engine:voice] [--force]
+//   clipforge review  <project.clipforge> [--aspect 9:16] [--model id[@model]]   vision review of each scene's frame
+//   clipforge create  <project.clipforge> --skill explainer --idea "…" [--seconds 60] [--aspect 9:16]
+//   clipforge import-video <project.clipforge> <video> [--aspect 9:16] [--speaker "Name"]
+//   clipforge th-still <project.clipforge> <seconds>                  composited talking-head frame
+//   clipforge engines | models                                         what Settings has configured
 //   clipforge stills  <project.clipforge> [--aspect 9:16]   (one PNG per scene, mid-scene)
 //   clipforge export  <project.clipforge> [--aspect 9:16]
+import AVFoundation
 import ClipForgeCore
 import Foundation
 
@@ -11,6 +17,25 @@ let args = Array(CommandLine.arguments.dropFirst())
 func option(_ name: String) -> String? {
     guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
     return args[i + 1]
+}
+let settings = AppSettings.load()
+func parseVoice(_ v: String) -> VoiceChoice {
+    let parts = v.split(separator: ":", maxSplits: 1).map(String.init)
+    return VoiceChoice(engine: parts[0], voice: parts.count > 1 ? parts[1] : nil)
+}
+if args.first == "engines" {
+    for e in settings.speechEngines {
+        print("\(e.id.padding(toLength: 12, withPad: " ", startingAt: 0)) \(e.isReady ? "ready " : (e.enabled ? "no key" : "off   ")) \(e.kind.label) · \(e.defaultVoice ?? "-")")
+    }
+    print("fallbacks: \(settings.speechFallbacks.joined(separator: " → "))")
+    exit(0)
+}
+if args.first == "models" {
+    for m in settings.models {
+        print("\(m.id.padding(toLength: 24, withPad: " ", startingAt: 0)) \(m.isReady ? "ready " : (m.enabled ? "no key" : "off   ")) \(m.vision ? "vision" : "text  ") \(m.model)")
+    }
+    for t in ModelTask.allCases { print("\(t.label): \(settings.taskModels[t.rawValue] ?? "-")") }
+    exit(0)
 }
 guard args.count >= 2 else {
     print("usage: clipforge sample|narrate|stills|export <project.clipforge> [--aspect 16:9|9:16|1:1|4:5] [--voice title]")
@@ -23,20 +48,87 @@ let aspect = option("--aspect").flatMap { a in AspectPreset.allCases.first { $0.
 Spike.run {
     guard let root = TemplateCatalog.locateRoot() else { throw CocoaError(.fileNoSuchFile) }
     let catalog = try TemplateCatalog(root: root)
+    let skills = SkillCatalog(root: SkillCatalog.locateRoot() ?? root)
     switch command {
+    case "create":
+        guard let skill = option("--skill").flatMap(skills.skill), let idea = option("--idea") else {
+            print("create needs --skill (\(skills.skills.filter(\.isReady).map(\.id).joined(separator: ", "))) and --idea"); return
+        }
+        let t0 = Date()
+        var project = try await ExplainerGenerator(catalog: catalog, settings: settings).generate(
+            .init(skill: skill, idea: idea, targetSeconds: Int(option("--seconds") ?? "") ?? 45,
+                  aspect: aspect ?? skill.defaultAspect, voice: option("--voice").map(parseVoice) ?? VoiceChoice(engine: "edge"))
+        ) { print("  \($0)…") }
+        if project.title.isEmpty { project.title = package.url.deletingPathExtension().lastPathComponent }
+        _ = try ProjectPackage.create(at: package.url, project: project)
+        print(String(format: "created \"%@\" in %.1f s:", project.title, Date().timeIntervalSince(t0)))
+        for (i, s) in project.scenes.enumerated() {
+            let fields = s.params.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.string ?? $0.value.lines?.joined(separator: "|") ?? $0.value.number.map { String($0) } ?? "")" }
+            print("  \(i + 1). [\(s.template)] \(fields.joined(separator: "  "))\n     “\(s.script)”")
+        }
+
+    case "import-video":
+        guard args.count >= 3 else { print("import-video <project> <video>"); return }
+        let video = URL(fileURLWithPath: args[2])
+        try? FileManager.default.removeItem(at: package.url)
+        try package.ensureFolders()
+        let t0 = Date()
+        var footage = try await TalkingHead.importFootage(video, into: package)
+        print(String(format: "imported %@: %.1f s, %dx%d", footage.originalName, footage.duration, footage.width, footage.height))
+        footage.words = try await Transcriber.transcribe(package.media.appendingPathComponent(footage.file))
+        print(String(format: "transcribed %d words in %.1f s: %@", footage.words.count, Date().timeIntervalSince(t0),
+                     String(footage.transcript.prefix(160))))
+        let skill = skills.skill("talking-head")
+        var project = Project(title: video.deletingPathExtension().lastPathComponent, kind: .talkingHead,
+                              skill: "talking-head", aspect: aspect ?? .portrait9x16, footage: footage)
+        let t1 = Date()
+        let suggestion = try await TalkingHead.suggestBeats(for: project, skill: skill, model: settings.model(for: .planning),
+                                                            speaker: option("--speaker"))
+        project.beats = suggestion.beats
+        print(String(format: "graphics (%@, %.1f s)%@:", suggestion.usedModel ? "model" : "rules", Date().timeIntervalSince(t1),
+                     suggestion.note.map { " — \($0)" } ?? ""))
+        for b in project.beats { print(String(format: "  %5.1f–%5.1f  %@  %@", b.start, b.end, b.kind.label, b.headline)) }
+        try package.save(project)
+
+    case "th-still":
+        let project = try package.load()
+        guard let footage = project.footage, args.count >= 3, let t = Double(args[2]) else { print("th-still <project> <seconds>"); return }
+        let renderer = TemplateRenderer(format: project.format)
+        _ = try await renderer.load(template: catalog.entry("th-overlay"), root: catalog.root,
+                                    params: TalkingHead.overlayParams(project).mapValues(\.foundation), transparent: true)
+        let overlay = try await renderer.frame(at: t)
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: package.media.appendingPathComponent(footage.file)))
+        gen.appliesPreferredTrackTransform = true
+        gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
+        let (frame, _) = try await gen.image(at: CMTime(seconds: t, preferredTimescale: 600))
+        let W = project.format.width, H = project.format.height
+        let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let s = max(Double(W) / Double(frame.width), Double(H) / Double(frame.height))
+        let fw = Double(frame.width) * s, fh = Double(frame.height) * s
+        ctx.draw(frame, in: CGRect(x: (Double(W) - fw) / 2, y: (Double(H) - fh) / 2, width: fw, height: fh))
+        ctx.draw(overlay, in: CGRect(x: 0, y: 0, width: W, height: H))
+        let url = Spike.out.appendingPathComponent("th-\(args[2]).png")
+        Spike.writePNG(ctx.makeImage()!, to: url)
+        print(url.path)
+
     case "sample":
         var project = Project.sample(title: package.url.deletingPathExtension().lastPathComponent)
-        if let v = option("--voice") { project.voice = VoiceChoice(provider: .fishAudio, name: v) }
+        if let v = option("--voice") { project.voice = parseVoice(v) }
         _ = try ProjectPackage.create(at: package.url, project: project)
         print("created \(package.url.path) with \(project.scenes.count) scenes, voice \(project.voice.label)")
 
     case "narrate":
         var project = try package.load()
-        for i in project.scenes.indices where !project.scenes[i].narrationIsCurrent(voice: project.voice) {
+        if let v = option("--voice") { project.voice = parseVoice(v) }
+        let force = args.contains("--force")
+        for i in project.scenes.indices where force || !project.scenes[i].narrationIsCurrent(voice: project.voice) {
             let t0 = Date()
-            project.scenes[i].narration = try await Narrator(voice: project.voice).narrate(project.scenes[i].script, into: package)
-            print(String(format: "scene %d: %.1f s of narration in %.1f s", i + 1,
-                         project.scenes[i].narration!.duration, Date().timeIntervalSince(t0)))
+            let n = try await Narrator(settings: settings).narrate(project.scenes[i].script, voice: project.voice, into: package)
+            project.scenes[i].narration = n
+            print(String(format: "scene %d: %.1f s in %.1f s by %@%@", i + 1, n.duration, Date().timeIntervalSince(t0),
+                         (n.spokenBy ?? n.voice).label(in: settings),
+                         n.fallbackReason.map { " (fallback: \($0))" } ?? ""))
         }
         try package.save(project)
         package.pruneMedia(keeping: project)
@@ -54,14 +146,34 @@ Spike.run {
             print(url.path)
         }
 
+    case "review":
+        var project = try package.load()
+        if let aspect { project.aspect = aspect }
+        // --model id, or id@model-name to try another model on the same provider.
+        let requested = option("--model")?.split(separator: "@", maxSplits: 1).map(String.init)
+        var chosen = requested.flatMap { settings.model($0[0]) } ?? settings.model(for: .vision)
+        if let requested, requested.count == 2 { chosen?.model = requested[1] }
+        guard let profile = chosen else {
+            print("no vision model configured"); return
+        }
+        print("reviewing with \(profile.name) (\(profile.model))")
+        let reviews = try await FrameReviewer(catalog: catalog, profile: profile).review(project)
+        for (i, r) in reviews.enumerated() {
+            print(String(format: "scene %d  %@  %.1f s  %@", i + 1, r.ok ? "OK   " : "ISSUE", r.seconds, r.summary))
+            for issue in r.issues { print("    [\(issue.severity)] \(issue.problem) → \(issue.fix)") }
+        }
+
     case "export":
         var project = try package.load()
         if let aspect { project.aspect = aspect }
         let t0 = Date()
         var last = ""
-        let url = try await ExportPipeline(package: package, catalog: catalog).export(project) { p in
+        let report: @MainActor (ExportPipeline.Progress) -> Void = { p in
             if p.message != last { last = p.message; print(String(format: "%3.0f%% %@", p.fraction * 100, p.message)) }
         }
+        let url = project.kind == .talkingHead
+            ? try await TalkingHeadExporter(package: package, catalog: catalog).export(project, progress: report)
+            : try await ExportPipeline(package: package, catalog: catalog).export(project, progress: report)
         print(String(format: "exported %@ in %.1f s, peak app memory %.0f MB", url.path,
                      Date().timeIntervalSince(t0), MemoryProbe.footprintMB()))
 

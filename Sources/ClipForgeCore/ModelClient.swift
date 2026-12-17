@@ -31,21 +31,48 @@ public enum ModelError: Error, CustomStringConvertible {
 
 public struct ChatMessage: Sendable {
     public enum Role: String, Sendable { case user, assistant }
+    public struct Image: Sendable {
+        public var data: Data
+        public var mediaType: String   // image/jpeg or image/png
+        public init(data: Data, mediaType: String = "image/jpeg") { self.data = data; self.mediaType = mediaType }
+    }
     public var role: Role
     public var content: String
-    public init(_ role: Role, _ content: String) { self.role = role; self.content = content }
+    /// Images sent with the text, for vision models.
+    public var images: [Image]
+    public init(_ role: Role, _ content: String, images: [Image] = []) {
+        self.role = role; self.content = content; self.images = images
+    }
+
+    /// The message in each wire format; plain string content when there are no images.
+    func wire(_ kind: ModelEndpoint.Kind) -> [String: Any] {
+        guard !images.isEmpty else { return ["role": role.rawValue, "content": content] }
+        let parts: [[String: Any]] = images.map { image in
+            let b64 = image.data.base64EncodedString()
+            switch kind {
+            case .anthropic:
+                return ["type": "image", "source": ["type": "base64", "media_type": image.mediaType, "data": b64]]
+            case .openAICompatible:
+                return ["type": "image_url", "image_url": ["url": "data:\(image.mediaType);base64,\(b64)"]]
+            }
+        }
+        return ["role": role.rawValue, "content": parts + [["type": "text", "text": content]]]
+    }
 }
 
 /// Minimal client: one request, text out. No SDKs, no streaming.
 public struct ModelClient: Sendable {
     public let endpoint: ModelEndpoint
+    /// Ask OpenAI-compatible servers for JSON mode. Some providers reject it
+    /// with images; callers can turn it off and rely on extractJSONObject.
+    public var jsonMode = true
     public init(_ endpoint: ModelEndpoint) { self.endpoint = endpoint }
 
     public func complete(system: String, messages: [ChatMessage], maxTokens: Int = 1500,
                          json: Bool = true) async throws -> String {
         var request: URLRequest
         var body: [String: Any]
-        let msgs = messages.map { ["role": $0.role.rawValue, "content": $0.content] }
+        let msgs = messages.map { $0.wire(endpoint.kind) }
         switch endpoint.kind {
         case .anthropic:
             request = URLRequest(url: endpoint.baseURL.appendingPathComponent("v1/messages"))
@@ -57,13 +84,16 @@ public struct ModelClient: Sendable {
             if let key = endpoint.apiKey { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
             body = ["model": endpoint.model, "max_tokens": maxTokens, "temperature": 0.4,
                     "messages": [["role": "system", "content": system]] + msgs]
-            if json { body["response_format"] = ["type": "json_object"] }
+            if json, jsonMode { body["response_format"] = ["type": "json_object"] }
         }
         request.httpMethod = "POST"
         request.timeoutInterval = 180
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        if endpoint.baseURL.host?.contains("openrouter") == true {
+            request.setValue("ClipForge", forHTTPHeaderField: "X-Title")
+        }
         let (data, response) = try await URLSession.shared.data(for: request)
         let text = String(decoding: data, as: UTF8.self)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

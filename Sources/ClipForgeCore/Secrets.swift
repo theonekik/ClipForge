@@ -1,39 +1,27 @@
 import Foundation
 import Security
 
-/// API keys live in the login Keychain, never in project files. The
-/// environment is a fallback for command-line use.
+/// API keys live in the login Keychain, never in project or settings files.
+/// Each speech engine and model profile has its own Keychain entry; an
+/// environment variable named in its settings is the fallback, for command-line use.
 public enum Secrets {
-    public enum Key: String, CaseIterable, Sendable {
-        case fishAudio = "fish-audio"
-        case anthropic, openAI = "openai", nvidia
-
-        var environmentName: String {
-            switch self {
-            case .fishAudio: "FISH_API_KEY"
-            case .anthropic: "CLIPFORGE_ANTHROPIC_KEY"
-            case .openAI: "CLIPFORGE_OPENAI_KEY"
-            case .nvidia: "CLIPFORGE_NVIDIA_KEY"
-            }
-        }
-    }
-
     private static let service = "app.clipforge"
 
-    public static func value(_ key: Key) -> String? {
-        if let v = keychainValue(key), !v.isEmpty { return v }
-        if let v = ProcessInfo.processInfo.environment[key.environmentName], !v.isEmpty { return v }
+    /// The key for a Keychain account, else the environment variable `env`.
+    public static func value(account: String, env: String? = nil) -> String? {
+        if let v = keychainValue(account), !v.isEmpty { return v }
+        if let env, let v = ProcessInfo.processInfo.environment[env], !v.isEmpty { return v }
         return nil
     }
 
-    public static func isStoredInKeychain(_ key: Key) -> Bool { keychainValue(key) != nil }
+    public static func isStoredInKeychain(_ account: String) -> Bool { keychainValue(account) != nil }
 
-    public static func set(_ value: String, for key: Key) throws {
-        try remove(key)
+    public static func set(_ value: String, account: String) throws {
+        try remove(account: account)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: key.rawValue,
+            kSecAttrAccount as String: account,
             kSecValueData as String: Data(value.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
         ]
@@ -41,11 +29,11 @@ public enum Secrets {
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
-    public static func remove(_ key: Key) throws {
+    public static func remove(account: String) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: key.rawValue,
+            kSecAttrAccount as String: account,
         ]
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
@@ -53,11 +41,11 @@ public enum Secrets {
         }
     }
 
-    private static func keychainValue(_ key: Key) -> String? {
+    private static func keychainValue(_ account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: key.rawValue,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; }
+  body { font-family: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif;
+         box-sizing: border-box; padding: 0 9vmin; display: flex; flex-direction: column; justify-content: center; }
+  h1 { font-size: 9vmin; font-weight: 850; letter-spacing: -.02em; line-height: 1.05; margin: 0 0 5vmin; }
+  ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3.2vmin; }
+  li { display: flex; align-items: center; gap: 3.5vmin; font-size: 6vmin; font-weight: 650; line-height: 1.15; }
+  .n { flex: none; width: 10vmin; height: 10vmin; border-radius: 50%; display: grid; place-items: center;
+       font-size: 5vmin; font-weight: 800; color: #fff; }
+</style>
+</head>
+<body>
+  <h1 id="title"></h1>
+  <ol id="list"></ol>
+<script src="../runtime/timeline.js"></script>
+<script>
+  const p = Object.assign({
+    title: "Three things to know", points: ["It renders every frame", "It runs on your Mac", "Any model can drive it"],
+    background: "#F4F1EA", ink: "#1C1B19", accent: "#D2452C", muted: "#8A867D",
+    transparent: false, safeTop: 0.05, safeBottom: 0.05,
+  }, CF.params);
+  const $ = (id) => document.getElementById(id);
+  const titleEl = $("title"), listEl = $("list");
+  document.body.style.background = p.transparent ? "transparent" : p.background;
+  document.body.style.color = p.ink;
+  document.body.style.paddingTop = `${p.safeTop * 100}vh`;
+  document.body.style.paddingBottom = `${p.safeBottom * 100}vh`;
+  titleEl.textContent = p.title;
+  const items = (p.points || []).slice(0, 4).map((text, i) => {
+    const li = document.createElement("li");
+    const n = document.createElement("span"); n.className = "n"; n.textContent = i + 1; n.style.background = p.accent;
+    const t = document.createElement("span"); t.textContent = text;
+    li.append(n, t); listEl.appendChild(li); return li;
+  });
+  // Shrink everything together if the content is taller or wider than the safe frame.
+  const fits = () => document.body.scrollHeight <= innerHeight + 1 && items.every((li) => li.scrollWidth <= li.clientWidth + 1);
+  let scale = 1;
+  while (!fits() && scale > 0.4) {
+    scale *= 0.93;
+    titleEl.style.fontSize = `${9 * scale}vmin`;
+    items.forEach((li) => { li.style.fontSize = `${6 * scale}vmin`; });
+  }
+
+  const tl = new CF.Timeline();
+  const rise = (el, start, dist) => tl.add(start, 0.55, (k) => {
+    el.style.opacity = Math.min(1, Math.max(0, k));
+    el.style.transform = `translateY(${CF.lerp(dist, 0, k)}vmin)`;
+  }, "outBack");
+  rise(titleEl, 0.1, 4);
+  items.forEach((li, i) => rise(li, 0.7 + i * 0.6, 5));
+  tl.hold(0.7 + items.length * 0.6 + 1.6);
+  CF.ready(tl);
+</script>
+</body>
+</html>

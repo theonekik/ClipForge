@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import ClipForgeCore
 import Observation
@@ -9,8 +10,24 @@ final class AppModel {
     private(set) var package: ProjectPackage?
     var project: Project { didSet { if project != oldValue { scheduleSave() } } }
     let catalog: TemplateCatalog?
+    let skills: SkillCatalog
     var selection: VideoScene.ID?
-    var voices: [VoiceChoice] = [.appleDefault]
+    /// Talking head: the selected graphic, and the footage player.
+    var selectedBeat: Beat.ID?
+    private(set) var playback: Playback?
+    var showNewVideo = false
+    /// Progress text while a new video is being created or graphics suggested.
+    var busyStatus: String?
+    /// Settings shared with the command-line tool; saved on every change.
+    var settings = AppSettings.load() {
+        didSet { if settings != oldValue { try? settings.save() } }
+    }
+    /// Voices each ready engine offers, by engine id.
+    var engineVoices: [String: [String]] = [:]
+    /// Latest vision review per scene.
+    var reviews: [VideoScene.ID: FrameReviewer.SceneReview] = [:]
+    var reviewProgress: String?
+    private var reviewTask: Task<Void, Never>?
     var narrating: Set<VideoScene.ID> = []
     var exportProgress: ExportPipeline.Progress?
     var lastExport: URL?
@@ -26,6 +43,7 @@ final class AppModel {
 
     init() {
         catalog = TemplateCatalog.locateRoot().flatMap { try? TemplateCatalog(root: $0) }
+        skills = SkillCatalog.locateRoot().map(SkillCatalog.init) ?? SkillCatalog(root: URL(fileURLWithPath: "/nonexistent"))
         project = .sample()
         if catalog == nil { errorMessage = "ClipForge could not find its templates." }
 
@@ -36,8 +54,8 @@ final class AppModel {
                   FileManager.default.fileExists(atPath: path) {
             open(URL(fileURLWithPath: path))
         } else {
-            let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
-            create(at: movies.appendingPathComponent("ClipForge/Untitled.clipforge"))
+            create(at: Self.newProjectURL(title: "Untitled"))
+            showNewVideo = true
         }
         Task { await refreshVoices() }
     }
@@ -67,7 +85,14 @@ final class AppModel {
         pipeline = nil
         self.project = project
         selection = project.scenes.first?.id
+        selectedBeat = nil
+        reviews = [:]
         lastExport = nil
+        if let footage = project.footage {
+            playback = Playback(url: pkg.media.appendingPathComponent(footage.file), duration: footage.duration)
+        } else {
+            playback = nil
+        }
         UserDefaults.standard.set(pkg.url.path, forKey: Self.lastProjectKey)
         NSDocumentController.shared.noteNewRecentDocumentURL(pkg.url)
     }
@@ -85,6 +110,124 @@ final class AppModel {
         guard let package else { return }
         do { try package.save(project) }
         catch { errorMessage = "Couldn't save: \(error.localizedDescription)" }
+    }
+
+    /// A free name in ~/Movies/ClipForge for a new project.
+    static func newProjectURL(title: String) -> URL {
+        let dir = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0].appendingPathComponent("ClipForge")
+        let base = title.replacingOccurrences(of: "[/:\\\\]", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces).prefix(60)
+        var url = dir.appendingPathComponent("\(base.isEmpty ? "Untitled" : String(base)).clipforge")
+        var n = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = dir.appendingPathComponent("\(base) \(n).clipforge"); n += 1
+        }
+        return url
+    }
+
+    var currentSkill: Skill? { project.skill.flatMap(skills.skill) }
+
+    // MARK: New videos
+
+    /// Idea → explainer with the chosen skill, then opens it.
+    func createExplainer(_ request: ExplainerGenerator.Request) async {
+        guard let catalog else { return }
+        busyStatus = "Starting"
+        defer { busyStatus = nil }
+        do {
+            let project = try await ExplainerGenerator(catalog: catalog, settings: settings).generate(request) { text in
+                await MainActor.run { self.busyStatus = text }
+            }
+            let pkg = try ProjectPackage.create(at: Self.newProjectURL(title: project.title), project: project)
+            adopt(pkg, project)
+            showNewVideo = false
+        } catch { errorMessage = "\(error)" }
+    }
+
+    /// An empty project for a skill (one scene per template it uses).
+    func createBlank(skill: Skill, aspect: AspectPreset) {
+        var project = Project(title: skill.name, kind: .explainer, skill: skill.id, aspect: aspect,
+                              style: skill.style ?? .init(), voice: self.project.voice)
+        project.scenes = skill.templates.prefix(3).map { VideoScene(template: $0, params: catalog?.manifest($0)?.defaults ?? [:]) }
+        do {
+            let pkg = try ProjectPackage.create(at: Self.newProjectURL(title: skill.name), project: project)
+            adopt(pkg, project)
+            showNewVideo = false
+        } catch { errorMessage = "\(error)" }
+    }
+
+    /// Video file → talking-head project: import, transcribe on this Mac,
+    /// suggest graphics, then open it.
+    func createTalkingHead(video: URL, aspect: AspectPreset, speaker: String, suggest: Bool) async {
+        let title = video.deletingPathExtension().lastPathComponent
+        let pkg = ProjectPackage(url: Self.newProjectURL(title: title))
+        busyStatus = "Importing \(video.lastPathComponent)"
+        defer { busyStatus = nil }
+        do {
+            try pkg.ensureFolders()
+            var footage = try await TalkingHead.importFootage(video, into: pkg)
+            busyStatus = String(format: "Transcribing %.0f s of speech on this Mac", footage.duration)
+            footage.words = try await Transcriber.transcribe(pkg.media.appendingPathComponent(footage.file))
+            var project = Project(title: title, kind: .talkingHead, skill: "talking-head", aspect: aspect, footage: footage)
+            if suggest {
+                busyStatus = "Planning graphics with \(settings.model(for: .planning)?.name ?? "built-in rules")"
+                let result = try await TalkingHead.suggestBeats(for: project, skill: skills.skill("talking-head"),
+                                                                model: settings.model(for: .planning),
+                                                                speaker: speaker.isEmpty ? nil : speaker)
+                project.beats = result.beats
+            }
+            try pkg.save(project)
+            adopt(pkg, project)
+            showNewVideo = false
+        } catch {
+            try? FileManager.default.removeItem(at: pkg.url)
+            errorMessage = "Couldn't import the video: \(error)"
+        }
+    }
+
+    // MARK: Talking-head graphics
+
+    var selectedBeatIndex: Int? { project.beats.firstIndex { $0.id == selectedBeat } }
+
+    func suggestGraphics() async {
+        busyStatus = "Planning graphics with \(settings.model(for: .planning)?.name ?? "built-in rules")"
+        defer { busyStatus = nil }
+        let speaker = project.beats.first { $0.kind == .lowerThird }?.params["name"]?.string
+        do {
+            let result = try await TalkingHead.suggestBeats(for: project, skill: skills.skill("talking-head"),
+                                                            model: settings.model(for: .planning), speaker: speaker)
+            project.beats = result.beats
+            if let note = result.note, result.beats.isEmpty { errorMessage = note }
+        } catch { errorMessage = "Couldn't suggest graphics: \(error)" }
+    }
+
+    func addBeat(_ kind: Beat.Kind) {
+        let t = playback?.currentTime ?? 0
+        let params: [String: JSONValue] = switch kind {
+        case .lowerThird: ["name": .string("Your name"), "role": .string("")]
+        case .callout: ["text": .string("Key point")]
+        case .stat: ["value": .number(42), "prefix": .string(""), "suffix": .string("%"), "label": .string("what it measures")]
+        }
+        let duration = min(3.5, max(0.5, (project.footage?.duration ?? 4) - t))
+        let beat = Beat(kind: kind, start: t, duration: duration, params: params)
+        project.beats.append(beat)
+        project.beats.sort { $0.start < $1.start }
+        selectedBeat = beat.id
+    }
+
+    func deleteSelectedBeat() {
+        guard let i = selectedBeatIndex else { return }
+        project.beats.remove(at: i)
+        selectedBeat = nil
+    }
+
+    func beatBinding<T>(_ id: Beat.ID, _ keyPath: WritableKeyPath<Beat, T>, default fallback: T) -> Binding<T> {
+        Binding(
+            get: { self.project.beats.first { $0.id == id }?[keyPath: keyPath] ?? fallback },
+            set: { value in
+                if let i = self.project.beats.firstIndex(where: { $0.id == id }) { self.project.beats[i][keyPath: keyPath] = value }
+            }
+        )
     }
 
     // MARK: Scenes
@@ -128,8 +271,16 @@ final class AppModel {
     // MARK: Narration
 
     func refreshVoices() async {
-        voices = await Narrator.availableVoices()
-        if !voices.contains(project.voice) { voices.append(project.voice) }
+        let engines = settings.speechEngines.filter(\.isReady)
+        let lists = await withTaskGroup(of: (String, [String]).self) { group in
+            for engine in engines {
+                group.addTask { (engine.id, await SpeechSynthesizer(engine: engine).voices()) }
+            }
+            var out: [String: [String]] = [:]
+            for await (id, voices) in group { out[id] = voices }
+            return out
+        }
+        engineVoices = lists
     }
 
     func narrate(_ id: VideoScene.ID) async {
@@ -139,7 +290,8 @@ final class AppModel {
         narrating.insert(id)
         defer { narrating.remove(id) }
         do {
-            let narration = try await Narrator(voice: project.voice).narrate(project.scenes[i].script, into: package)
+            let narration = try await Narrator(settings: settings).narrate(project.scenes[i].script,
+                                                                           voice: project.voice, into: package)
             if let j = project.scenes.firstIndex(where: { $0.id == id }) { project.scenes[j].narration = narration }
             package.pruneMedia(keeping: project)
         } catch { errorMessage = "\(error)" }
@@ -155,6 +307,32 @@ final class AppModel {
         project.scenes.filter { !$0.narrationIsCurrent(voice: project.voice) }.count
     }
 
+    // MARK: Vision review
+
+    var isReviewing: Bool { reviewTask != nil }
+
+    func reviewFrames() {
+        guard let catalog, reviewTask == nil else { return }
+        guard let profile = settings.model(for: .vision), profile.isReady else {
+            errorMessage = "Choose a ready vision model for Vision review in Settings → Models."
+            return
+        }
+        let project = self.project
+        reviewProgress = "Starting"
+        reviewTask = Task {
+            defer { reviewTask = nil; reviewProgress = nil }
+            do {
+                let results = try await FrameReviewer(catalog: catalog, profile: profile).review(project) { [weak self] n, total in
+                    self?.reviewProgress = "Reviewing \(min(n + 1, total)) of \(total)"
+                }
+                for r in results { reviews[r.sceneID] = r }
+            } catch is CancellationError {
+            } catch { errorMessage = "Review with \(profile.name) failed: \(error)" }
+        }
+    }
+
+    func cancelReview() { reviewTask?.cancel() }
+
     // MARK: Export
 
     var isExporting: Bool { exportTask != nil }
@@ -162,6 +340,19 @@ final class AppModel {
     func export() {
         guard let package, let catalog, exportTask == nil else { return }
         saveNow()
+        if project.kind == .talkingHead {
+            let project = self.project
+            exportProgress = .init(fraction: 0, message: "Starting")
+            exportTask = Task {
+                defer { exportTask = nil; exportProgress = nil }
+                do {
+                    lastExport = try await TalkingHeadExporter(package: package, catalog: catalog)
+                        .export(project) { p in self.exportProgress = p }
+                } catch is CancellationError {
+                } catch { errorMessage = "Export failed: \(error)" }
+            }
+            return
+        }
         let pipeline = self.pipeline ?? ExportPipeline(package: package, catalog: catalog)
         self.pipeline = pipeline
         let project = self.project
@@ -179,5 +370,46 @@ final class AppModel {
 
     func revealLastExport() {
         if let lastExport { NSWorkspace.shared.activateFileViewerSelecting([lastExport]) }
+    }
+}
+
+/// Plays the presenter footage; the overlay follows `currentTime`.
+@MainActor @Observable
+final class Playback {
+    let player: AVPlayer
+    let duration: Double
+    private(set) var currentTime: Double = 0
+    private(set) var isPlaying = false
+    @ObservationIgnored private var observer: Any?
+    /// Called on every tick with the time, outside SwiftUI (drives the overlay).
+    @ObservationIgnored var onTick: ((Double) -> Void)?
+
+    init(url: URL, duration: Double) {
+        player = AVPlayer(url: url)
+        self.duration = duration
+        observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.currentTime = t.seconds
+                self.isPlaying = self.player.rate != 0
+                self.onTick?(t.seconds)
+            }
+        }
+    }
+
+    func toggle() {
+        if player.rate != 0 { player.pause() }
+        else {
+            if currentTime >= duration - 0.05 { seek(0) }
+            player.play()
+        }
+        isPlaying = player.rate != 0
+    }
+
+    func seek(_ t: Double) {
+        let time = CMTime(seconds: max(0, min(duration, t)), preferredTimescale: 600)
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        currentTime = time.seconds
+        onTick?(time.seconds)
     }
 }

@@ -19,6 +19,6 @@ let package = Package(
         .executableTarget(name: "spike-speech", dependencies: ["ClipForgeCore"], linkerSettings: infoPlist),
         .executableTarget(name: "spike-llm", dependencies: ["ClipForgeCore"]),
         .executableTarget(name: "spike-tts", dependencies: ["ClipForgeCore"]),
-        .executableTarget(name: "clipforge-cli", dependencies: ["ClipForgeCore"]),
+        .executableTarget(name: "clipforge-cli", dependencies: ["ClipForgeCore"], linkerSettings: infoPlist),
     ]
 )

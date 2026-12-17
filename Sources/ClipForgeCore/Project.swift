@@ -96,26 +96,48 @@ public struct ProjectStyle: Codable, Hashable, Sendable {
         self.background = background; self.ink = ink; self.accent = accent; self.muted = muted
     }
 
-    var params: [String: JSONValue] {
+    public var params: [String: JSONValue] {
         ["background": .string(background), "ink": .string(ink), "accent": .string(accent), "muted": .string(muted)]
     }
 }
 
-/// Which voice narrates the project.
+/// Which voice narrates the project: a speech engine from Settings and one of
+/// its voices (nil = the engine's default voice).
 public struct VoiceChoice: Codable, Hashable, Sendable {
-    public enum Provider: String, Codable, Sendable { case apple, fishAudio }
-    public var provider: Provider
-    /// Apple: a `say` voice name (nil = system voice). Fish Audio: the voice title.
-    public var name: String?
+    public var engine: String
+    public var voice: String?
 
-    public init(provider: Provider, name: String? = nil) { self.provider = provider; self.name = name }
+    public init(engine: String, voice: String? = nil) { self.engine = engine; self.voice = voice }
 
-    public static let appleDefault = VoiceChoice(provider: .apple)
-    public var label: String {
-        switch provider {
-        case .apple: "Apple · \(name ?? "System voice")"
-        case .fishAudio: "Fish Audio · \(name ?? "?")"
+    public static let appleDefault = VoiceChoice(engine: "apple")
+
+    public var label: String { voice.map { "\(engine) · \($0)" } ?? engine }
+
+    public func label(in settings: AppSettings) -> String {
+        let engine = settings.engine(self.engine)
+        let name = engine?.name ?? self.engine
+        return "\(name) · \(voice ?? engine?.defaultVoice ?? "default voice")"
+    }
+
+    private enum CodingKeys: String, CodingKey { case engine, voice, provider, name }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let engine = try c.decodeIfPresent(String.self, forKey: .engine) {
+            self.engine = engine
+            voice = try c.decodeIfPresent(String.self, forKey: .voice)
+        } else {
+            // Projects from before configurable engines: {provider: apple|fishAudio, name}.
+            let provider = try c.decode(String.self, forKey: .provider)
+            engine = provider == "fishAudio" ? "fish" : provider
+            voice = try c.decodeIfPresent(String.self, forKey: .name)
         }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(engine, forKey: .engine)
+        try c.encodeIfPresent(voice, forKey: .voice)
     }
 }
 
@@ -125,7 +147,20 @@ public struct Narration: Codable, Hashable, Sendable {
     public var file: String          // relative to the package's media folder
     public var duration: Double
     public var sourceText: String
+    /// The voice that was asked for (staleness is judged against this).
     public var voice: VoiceChoice
+    /// The voice that actually spoke, when a fallback engine was used.
+    public var spokenBy: VoiceChoice?
+    /// Why the requested voice was not used.
+    public var fallbackReason: String?
+
+    public init(file: String, duration: Double, sourceText: String, voice: VoiceChoice,
+                spokenBy: VoiceChoice? = nil, fallbackReason: String? = nil) {
+        self.file = file; self.duration = duration; self.sourceText = sourceText; self.voice = voice
+        self.spokenBy = spokenBy; self.fallbackReason = fallbackReason
+    }
+
+    public var usedFallback: Bool { spokenBy != nil && spokenBy != voice }
 }
 
 public struct VideoScene: Codable, Hashable, Identifiable, Sendable {
@@ -149,19 +184,140 @@ public struct VideoScene: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+public enum ProjectKind: String, Codable, Sendable { case explainer, talkingHead }
+
+/// A word the presenter said, with its time in the footage.
+public struct TimedWord: Codable, Hashable, Sendable {
+    public var text: String
+    public var start: Double
+    public var end: Double
+    public init(text: String, start: Double, end: Double) { self.text = text; self.start = start; self.end = end }
+}
+
+/// The presenter video of a talking-head project.
+public struct Footage: Codable, Hashable, Sendable {
+    public var file: String            // in the package's media folder
+    public var originalName: String
+    public var duration: Double
+    public var width: Int
+    public var height: Int
+    public var words: [TimedWord]
+    public init(file: String, originalName: String, duration: Double, width: Int, height: Int, words: [TimedWord] = []) {
+        self.file = file; self.originalName = originalName; self.duration = duration
+        self.width = width; self.height = height; self.words = words
+    }
+    public var transcript: String { words.map(\.text).joined(separator: " ") }
+}
+
+public struct CaptionSettings: Codable, Hashable, Sendable {
+    public enum Style: String, Codable, CaseIterable, Sendable {
+        case pop, clean, off
+        public var label: String {
+            switch self {
+            case .pop: "Bold, word by word"
+            case .clean: "Clean subtitles"
+            case .off: "No captions"
+            }
+        }
+    }
+    public enum Position: String, Codable, CaseIterable, Sendable {
+        case low, middle
+        public var label: String { self == .low ? "Bottom" : "Middle" }
+    }
+    public var style: Style = .pop
+    public var position: Position = .low
+    public init(style: Style = .pop, position: Position = .low) { self.style = style; self.position = position }
+}
+
+/// A graphic shown over the footage for a stretch of time.
+public struct Beat: Codable, Hashable, Sendable, Identifiable {
+    public enum Kind: String, Codable, CaseIterable, Sendable {
+        case lowerThird, callout, stat
+        public var label: String {
+            switch self {
+            case .lowerThird: "Lower third"
+            case .callout: "Callout"
+            case .stat: "Stat card"
+            }
+        }
+        public var icon: String {
+            switch self {
+            case .lowerThird: "person.text.rectangle"
+            case .callout: "text.bubble"
+            case .stat: "number"
+            }
+        }
+        /// Editable text fields for this kind.
+        public var fields: [(key: String, label: String)] {
+            switch self {
+            case .lowerThird: [("name", "Name"), ("role", "Role")]
+            case .callout: [("text", "Text")]
+            case .stat: [("value", "Number"), ("prefix", "Before"), ("suffix", "After"), ("label", "Label")]
+            }
+        }
+    }
+    public var id: UUID
+    public var kind: Kind
+    public var start: Double
+    public var duration: Double
+    public var params: [String: JSONValue]
+    public init(id: UUID = UUID(), kind: Kind, start: Double, duration: Double, params: [String: JSONValue]) {
+        self.id = id; self.kind = kind; self.start = start; self.duration = duration; self.params = params
+    }
+    public var end: Double { start + duration }
+
+    public var headline: String {
+        switch kind {
+        case .lowerThird: params["name"]?.string ?? "Lower third"
+        case .callout: params["text"]?.string ?? "Callout"
+        case .stat:
+            "\(params["prefix"]?.string ?? "")\(params["value"]?.number.map { String(format: "%g", $0) } ?? "")\(params["suffix"]?.string ?? "") \(params["label"]?.string ?? "")"
+        }
+    }
+}
+
 public struct Project: Codable, Hashable, Sendable {
-    public var version: Int = 1
+    public var version: Int = 2
     public var title: String
+    public var kind: ProjectKind
+    /// The skill the project was made with.
+    public var skill: String?
     public var aspect: AspectPreset
     public var fps: Int
     public var style: ProjectStyle
     public var voice: VoiceChoice
     public var scenes: [VideoScene]
+    public var footage: Footage?
+    public var captions: CaptionSettings
+    public var beats: [Beat]
 
-    public init(title: String, aspect: AspectPreset = .landscape16x9, fps: Int = 30,
-                style: ProjectStyle = .init(), voice: VoiceChoice = .appleDefault, scenes: [VideoScene] = []) {
-        self.title = title; self.aspect = aspect; self.fps = fps; self.style = style
-        self.voice = voice; self.scenes = scenes
+    public init(title: String, kind: ProjectKind = .explainer, skill: String? = nil,
+                aspect: AspectPreset = .landscape16x9, fps: Int = 30,
+                style: ProjectStyle = .init(), voice: VoiceChoice = .appleDefault, scenes: [VideoScene] = [],
+                footage: Footage? = nil, captions: CaptionSettings = .init(), beats: [Beat] = []) {
+        self.title = title; self.kind = kind; self.skill = skill; self.aspect = aspect; self.fps = fps
+        self.style = style; self.voice = voice; self.scenes = scenes
+        self.footage = footage; self.captions = captions; self.beats = beats
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, title, kind, skill, aspect, fps, style, voice, scenes, footage, captions, beats
+    }
+
+    /// Reads version 1 files too (no kind, skill, footage, captions or beats).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decode(String.self, forKey: .title)
+        kind = try c.decodeIfPresent(ProjectKind.self, forKey: .kind) ?? .explainer
+        skill = try c.decodeIfPresent(String.self, forKey: .skill)
+        aspect = try c.decode(AspectPreset.self, forKey: .aspect)
+        fps = try c.decode(Int.self, forKey: .fps)
+        style = try c.decode(ProjectStyle.self, forKey: .style)
+        voice = try c.decode(VoiceChoice.self, forKey: .voice)
+        scenes = try c.decodeIfPresent([VideoScene].self, forKey: .scenes) ?? []
+        footage = try c.decodeIfPresent(Footage.self, forKey: .footage)
+        captions = try c.decodeIfPresent(CaptionSettings.self, forKey: .captions) ?? .init()
+        beats = try c.decodeIfPresent([Beat].self, forKey: .beats) ?? []
     }
 
     public var format: RenderFormat { aspect.format(fps: fps) }

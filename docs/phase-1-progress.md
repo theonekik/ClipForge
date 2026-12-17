@@ -40,3 +40,75 @@ Status on 17 December 2026: first working slice done. Explainers can be built, n
 - More templates (whiteboard, comparison, quote, lower third).
 - Scene-cache size limit and cleanup.
 - An app icon; Developer ID signing and notarization (needs a Developer ID certificate).
+
+## Speech engines and models (added 17 December 2026)
+
+Voices and models are configured in Settings and saved to `~/Library/Application Support/ClipForge/settings.json`, which the app and `clipforge-cli` share. Keys go to the Keychain (one entry per engine or model), with an environment variable as fallback.
+
+**Speech engines.** A project's voice is an engine plus a voice. Five wire formats cover any provider:
+
+| Kind | Covers | Key |
+|---|---|---|
+| Apple | macOS `say`, offline | none |
+| Edge | Microsoft's Read Aloud voices, through the open-source `edge-tts` tool | none |
+| Gemini | Gemini TTS, Interactions API (`gemini-3.8-flash-tts`) | yes |
+| OpenAI-compatible | any `POST /audio/speech` server: OpenAI, Kokoro-FastAPI, LocalAI, Voice Studio | optional |
+| Fish Audio | including cloned voices such as kik-voice | yes |
+
+If the project's voice fails, ClipForge tries the fallback list in order (default: Edge → Gemini → Apple). The narration records which engine actually spoke and why, and the app marks fallback scenes.
+
+Edge has no official API, so ClipForge calls `edge-tts` rather than re-implementing Microsoft's token scheme, which now changes with Edge releases. If Microsoft changes it again, `pipx upgrade edge-tts` is the fix.
+
+**Models.** Profiles use either the Anthropic Messages API or the OpenAI-compatible API, and can be marked as accepting images. Each task (script writing, scene planning, vision review) is routed to its own profile. Presets: local Qwen2.5-VL on llama.cpp, Ollama, LM Studio, Nemotron 3.5 Super VL (NVIDIA, and free through OpenRouter), Gemini Flash, Claude Sonnet, OpenAI.
+
+**Vision review.** The first vision feature is the skills' frame QA. Each scene's settled frame is rendered, scaled to 768 px and checked against the layout rules (cut-off text, platform UI zones, frame fill, readability, one idea per frame).
+
+| Test | Result |
+|---|---|
+| Fish kik-voice, Gemini Puck, Edge Andrew | all narrate; Edge 2–13 s per scene, Gemini ~3.5 s, Fish ~1.7 s |
+| Fallback (Fish voice that doesn't exist) | Edge took over, with the reason recorded |
+| Edge MP3 narration through export | works |
+| Review, local Qwen2.5-VL 7B | ~5 s per frame (34 s unscaled); passed every 9:16 frame |
+| Review, Gemini 3.5 Flash-Lite | ~1.2 s per frame; flagged three 9:16 frames as under-filled, correctly |
+| Review, Nemotron VL on OpenRouter | not run: OpenRouter rejects the configured key ("User not found") |
+| Gemini 3.8 Flash | HTTP 503 "high demand" during testing |
+
+The 7B local model is too lenient as a critic. A stronger vision model should be routed to review when quality matters.
+
+## Skills and talking head in the app
+
+**New Video (⌘N, or the toolbar button).** A gallery of skills, each with its
+icon, summary and rules. Ready: Explainer, Talking head, Diagram animation,
+Whiteboard, Data story. Coming soon: Isometric, Repo launch.
+
+- *Explainer-type skills:* type an idea (or paste a script), pick length and
+  format, then **Create Video**. The writing model drafts the script, the
+  planning model picks a template per beat from that skill's set, and the new
+  project opens in `~/Movies/ClipForge`. **Start Blank** makes an empty project
+  in the skill's style. Tested in the app with local Qwen2.5-VL 7B: "How a heat
+  pump moves heat" → 7 scenes in ~45 s. The 7B model's choices are weak (two
+  "big number" scenes with no number); a larger model plans better.
+- *Talking head:* choose a video, your name and format, then **Import and
+  Transcribe**. ClipForge copies the video into the project, transcribes it on
+  this Mac, and the planning model (or built-in rules) suggests graphics.
+
+**Talking-head workspace.** Left: captions style and the graphics list
+(lower third, callout, stat), **Suggest Graphics**, **Add at Playhead**.
+Middle: the footage cropped to the output format with captions and graphics
+live on top; play/scrub. Right: edit the selected graphic (text, start,
+duration, "Set to Playhead"), caption style and position, and the transcript
+(click a line to jump). Export composites everything into an MP4 (12.5 s clip
+→ 5.7 s, 66 MB peak).
+
+**Previews now use the export renderer.** WebKit's page zoom, used to fit the
+live preview into the window, makes `innerWidth` the export size but leaves
+`vw/vh/vmin` measuring the small on-screen view, so template text came out
+~2.4× too small. Scaling the web view by bounds or a layer transform didn't
+work either. Previews now show frames from the off-screen `TemplateRenderer`
+(the same one exports use), driven by the app's clock: pixel-identical to the
+export, and they keep playing when WebKit would pause page animations.
+App memory with a preview playing: ~190 MB.
+
+**Template fixes from testing:** whiteboard strokes (underline and bullets were
+dashed because of `non-scaling-stroke`), whiteboard now fills the frame, and
+diagram labels share one size and stay inside the frame.

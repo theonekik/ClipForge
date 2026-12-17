@@ -1,0 +1,17 @@
+{
+  "id": "talking-head",
+  "name": "Talking head",
+  "summary": "Import a video of yourself. ClipForge transcribes it on this Mac, adds word-timed captions and supporting graphics, and exports it ready to post.",
+  "icon": "person.crop.rectangle",
+  "mode": "talkingHead",
+  "status": "ready",
+  "defaultAspect": "portrait9x16",
+  "templates": [],
+  "rules": [
+    "Add a lower third with the speaker's name in the first few seconds.",
+    "Callouts highlight 1 to 4 key words at the moment they are said; at most one every 6 seconds.",
+    "Use a stat card only when the speaker says a specific number.",
+    "Never cover the speaker's face: graphics sit in the upper or lower part of the frame.",
+    "Leave at least 2 seconds between graphics."
+  ]
+}

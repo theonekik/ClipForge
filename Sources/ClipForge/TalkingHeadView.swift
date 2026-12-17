@@ -1,0 +1,302 @@
+import AVFoundation
+import ClipForgeCore
+import SwiftUI
+
+/// Workspace for talking-head projects: graphics on the left, the footage with
+/// its live captions and graphics in the middle, details on the right.
+struct TalkingHeadWorkspace: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        NavigationSplitView {
+            BeatList(model: model)
+                .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 340)
+        } detail: {
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    ZStack {
+                        Color(nsColor: .underPageBackgroundColor)
+                        if let playback = model.playback, let catalog = model.catalog {
+                            OverlayPlayer(playback: playback, entry: catalog.entry("th-overlay"), root: catalog.root,
+                                          params: TalkingHead.overlayParams(model.project), format: model.project.format)
+                                .aspectRatio(CGFloat(model.project.format.width) / CGFloat(model.project.format.height),
+                                             contentMode: .fit)
+                                .overlay { if model.showSafeArea { SafeAreaGuide(aspect: model.project.aspect) } }
+                                .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+                                .padding(24)
+                        }
+                    }
+                    Divider()
+                    if let playback = model.playback { Transport(playback: playback, model: model) }
+                }
+                Divider()
+                TalkingHeadInspector(model: model).frame(width: 330)
+            }
+        }
+    }
+}
+
+// MARK: - Graphics list
+
+struct BeatList: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        List(selection: $model.selectedBeat) {
+            Section("Captions") {
+                Label(model.project.captions.style.label, systemImage: "captions.bubble")
+                    .foregroundStyle(model.project.captions.style == .off ? .secondary : .primary)
+                    .onTapGesture { model.selectedBeat = nil }
+            }
+            Section("Graphics") {
+                if model.project.beats.isEmpty {
+                    Text("No graphics yet. Suggest some, or add one at the playhead.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(model.project.beats) { beat in
+                    HStack(spacing: 10) {
+                        Image(systemName: beat.kind.icon).foregroundStyle(Color.accentColor).frame(width: 20)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(beat.headline.isEmpty ? beat.kind.label : beat.headline).lineLimit(1)
+                            Text("\(beat.kind.label) · \(timecode(beat.start))–\(timecode(beat.end))")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .tag(beat.id)
+                    .contextMenu { Button("Delete", role: .destructive) { model.selectedBeat = beat.id; model.deleteSelectedBeat() } }
+                }
+            }
+        }
+        .onChange(of: model.selectedBeat) { _, id in
+            if let beat = model.project.beats.first(where: { $0.id == id }) { model.playback?.seek(beat.start + 0.5) }
+        }
+        .onDeleteCommand { model.deleteSelectedBeat() }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                Button {
+                    Task { await model.suggestGraphics() }
+                } label: {
+                    Label(model.busyStatus ?? "Suggest Graphics", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .disabled(model.busyStatus != nil)
+                HStack {
+                    Menu {
+                        ForEach(Beat.Kind.allCases, id: \.self) { kind in
+                            Button(kind.label, systemImage: kind.icon) { model.addBeat(kind) }
+                        }
+                    } label: { Label("Add at Playhead", systemImage: "plus") }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    Spacer()
+                    Text("\(model.project.beats.count) graphics").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(10)
+        }
+    }
+}
+
+func timecode(_ t: Double) -> String {
+    String(format: "%d:%04.1f", Int(t) / 60, t.truncatingRemainder(dividingBy: 60))
+}
+
+// MARK: - Player with live overlay
+
+/// The footage (aspect-filled into the output frame, as in the export) with
+/// the overlay page on top, seeked to the player's time on every tick.
+struct OverlayPlayer: NSViewRepresentable {
+    let playback: Playback
+    let entry: URL
+    let root: URL
+    let params: [String: JSONValue]
+    let format: RenderFormat
+
+    func makeNSView(context: Context) -> OverlayPlayerView {
+        let view = OverlayPlayerView()
+        view.playerLayer.player = playback.player
+        return view
+    }
+
+    func updateNSView(_ view: OverlayPlayerView, context: Context) {
+        if view.playerLayer.player !== playback.player { view.playerLayer.player = playback.player }
+        playback.onTick = { [weak view] t in view?.seek(t) }
+        view.load(entry: entry, root: root, params: params, format: format, currentTime: playback.currentTime)
+    }
+}
+
+/// The footage with the overlay frames (from the export renderer) on top.
+final class OverlayPlayerView: NSView {
+    let playerLayer = AVPlayerLayer()
+    private let overlay = RenderedFrameView()
+    private var currentTime: Double = 0
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        playerLayer.videoGravity = .resizeAspectFill
+        layer?.addSublayer(playerLayer)
+        addSubview(overlay)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        playerLayer.frame = bounds
+        CATransaction.commit()
+        overlay.frame = bounds
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func load(entry: URL, root: URL, params: [String: JSONValue], format: RenderFormat, currentTime: Double) {
+        self.currentTime = currentTime
+        overlay.show(entry: entry, root: root, params: params, format: format, transparent: true, at: currentTime)
+    }
+
+    func seek(_ t: Double) {
+        currentTime = t
+        overlay.seek(t)
+    }
+}
+
+struct Transport: View {
+    let playback: Playback
+    @Bindable var model: AppModel
+    @State private var scrub: Double?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { playback.toggle() } label: {
+                Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").frame(width: 18)
+            }
+            .keyboardShortcut(.space, modifiers: [])
+            Text(timecode(scrub ?? playback.currentTime)).font(.callout.monospacedDigit()).frame(width: 56, alignment: .trailing)
+            Slider(value: Binding(get: { scrub ?? playback.currentTime }, set: { scrub = $0; playback.seek($0) }),
+                   in: 0...max(0.1, playback.duration)) { editing in if !editing { scrub = nil } }
+            Text(timecode(playback.duration)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            Toggle("Safe area", isOn: $model.showSafeArea).toggleStyle(.checkbox)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+    }
+}
+
+// MARK: - Inspector
+
+struct TalkingHeadInspector: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Form {
+            if let i = model.selectedBeatIndex { beatSection(model.project.beats[i]) }
+            else { captionsSection; transcriptSection }
+            projectSection
+        }
+        .formStyle(.grouped)
+        .id(model.selectedBeat)
+    }
+
+    private func beatSection(_ beat: Beat) -> some View {
+        Section {
+            ForEach(beat.kind.fields, id: \.key) { field in
+                if beat.kind == .stat && field.key == "value" {
+                    TextField(field.label, value: numberBinding(beat.id, field.key), format: .number)
+                } else {
+                    TextField(field.label, text: textBinding(beat.id, field.key))
+                }
+            }
+            LabeledContent("Starts") {
+                HStack {
+                    TextField("", value: model.beatBinding(beat.id, \.start, default: 0), format: .number.precision(.fractionLength(1)))
+                        .frame(width: 60).multilineTextAlignment(.trailing)
+                    Text("s").foregroundStyle(.secondary)
+                    Button("Set to Playhead") {
+                        model.beatBinding(beat.id, \.start, default: 0).wrappedValue = model.playback?.currentTime ?? 0
+                    }
+                }
+            }
+            LabeledContent("Duration") {
+                HStack {
+                    TextField("", value: model.beatBinding(beat.id, \.duration, default: 3), format: .number.precision(.fractionLength(1)))
+                        .frame(width: 60).multilineTextAlignment(.trailing)
+                    Text("s").foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Button("Play from Here") { model.playback?.seek(beat.start); model.playback?.toggle() }
+                Spacer()
+                Button("Delete", role: .destructive) { model.deleteSelectedBeat() }
+            }
+        } header: {
+            Label(beat.kind.label, systemImage: beat.kind.icon)
+        }
+    }
+
+    private func textBinding(_ id: Beat.ID, _ key: String) -> Binding<String> {
+        let params = model.beatBinding(id, \.params, default: [:])
+        return Binding(get: { params.wrappedValue[key]?.string ?? "" }, set: { params.wrappedValue[key] = .string($0) })
+    }
+
+    private func numberBinding(_ id: Beat.ID, _ key: String) -> Binding<Double> {
+        let params = model.beatBinding(id, \.params, default: [:])
+        return Binding(get: { params.wrappedValue[key]?.number ?? 0 }, set: { params.wrappedValue[key] = .number($0) })
+    }
+
+    private var captionsSection: some View {
+        Section("Captions") {
+            Picker("Style", selection: $model.project.captions.style) {
+                ForEach(CaptionSettings.Style.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            Picker("Position", selection: $model.project.captions.position) {
+                ForEach(CaptionSettings.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .disabled(model.project.captions.style == .off)
+        }
+    }
+
+    @ViewBuilder private var transcriptSection: some View {
+        if let footage = model.project.footage {
+            Section {
+                ForEach(Array(TranscriptLines.lines(footage.words).enumerated()), id: \.offset) { _, line in
+                    Button { model.playback?.seek(line.start) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(timecode(line.start)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(line.text).multilineTextAlignment(.leading)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("Transcript · \(footage.words.count) words")
+            } footer: {
+                Text("Transcribed on this Mac. Click a line to jump there.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var projectSection: some View {
+        Section("Project") {
+            TextField("Title", text: $model.project.title)
+            ColorField(label: "Accent", hex: $model.project.style.accent)
+            if let f = model.project.footage {
+                LabeledContent("Footage", value: "\(f.originalName) · \(f.width)×\(f.height) · \(timecode(f.duration))")
+            }
+        }
+    }
+}
+
+enum TranscriptLines {
+    static func lines(_ words: [TimedWord]) -> [(start: Double, text: String)] {
+        var out: [(Double, String)] = [], current: [TimedWord] = []
+        for w in words {
+            current.append(w)
+            if w.text.last.map({ ".?!".contains($0) }) == true || current.count >= 18 {
+                out.append((current[0].start, current.map(\.text).joined(separator: " "))); current = []
+            }
+        }
+        if !current.isEmpty { out.append((current[0].start, current.map(\.text).joined(separator: " "))) }
+        return out
+    }
+}

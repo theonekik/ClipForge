@@ -18,6 +18,10 @@ public struct TemplateManifest: Codable, Hashable, Sendable, Identifiable {
     public var defaults: [String: JSONValue]
     /// Which param is the scene's headline in lists.
     public var headline: String?
+    /// "overlay" for layers drawn over footage; scene templates leave it out.
+    public var role: String?
+
+    public var isScene: Bool { role != "overlay" }
 }
 
 /// The templates shipped with the app (or found next to Package.swift in development).
@@ -35,6 +39,9 @@ public struct TemplateCatalog: Sendable {
     }
 
     public func manifest(_ id: String) -> TemplateManifest? { manifests.first { $0.id == id } }
+
+    /// Templates a scene can use (not overlays).
+    public var sceneManifests: [TemplateManifest] { manifests.filter(\.isScene) }
 
     public func entry(_ id: String) -> URL {
         root.appendingPathComponent(id).appendingPathComponent("index.html")

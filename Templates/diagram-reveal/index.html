@@ -79,11 +79,17 @@
     t.setAttribute("font-size", labelSize); t.setAttribute("fill", p.ink);
     t.setAttribute("font-weight", 700); t.setAttribute("opacity", 0);
     t.textContent = name;
+    // Horizontal labels are centred under their node: keep them inside the
+    // gap to the neighbours and inside the frame edges.
+    const edge = Math.min(pts[i].x, W - pts[i].x) - 4 * u;
     const room = vertical ? W - (pts[i].x + r + 4 * u) - 6 * u
-                          : (n > 1 ? (pts[1].x - pts[0].x) * 0.94 : W * 0.8);
+                          : Math.min(n > 1 ? (pts[1].x - pts[0].x) * 0.94 : W * 0.8, 2 * edge);
     fit(t, room);
     return t;
   });
+  // One label size for the whole diagram: the smallest any label needed.
+  const labelMin = Math.min(...labels.map((t) => parseFloat(t.getAttribute("font-size"))));
+  labels.forEach((t) => t.setAttribute("font-size", labelMin));
   const packet = el("circle", { r: r * 0.22, fill: p.ink, opacity: 0 });
 
   const tl = new CF.Timeline();

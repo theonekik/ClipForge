@@ -26,8 +26,10 @@ public final class OverlayCompositor: NSObject, AVVideoCompositing, @unchecked S
         let size = request.renderContext.size
         let extent = CGRect(origin: .zero, size: size)
         var image = CIImage(color: .black).cropped(to: extent)
+        let orientation = (request.videoCompositionInstruction as? OverlayInstruction)?.baseOrientation ?? .up
         if let base = request.sourceFrame(byTrackID: Self.baseTrackID) {
-            image = fit(CIImage(cvPixelBuffer: base), into: size).composited(over: image)
+            let upright = CIImage(cvPixelBuffer: base).oriented(orientation)
+            image = fit(upright, into: size).composited(over: image)
         }
         if let overlay = request.sourceFrame(byTrackID: Self.overlayTrackID) {
             image = fit(CIImage(cvPixelBuffer: overlay), into: size).composited(over: image)
@@ -43,5 +45,32 @@ public final class OverlayCompositor: NSObject, AVVideoCompositing, @unchecked S
         return scaled.transformed(by: CGAffineTransform(
             translationX: (size.width - scaled.extent.width) / 2 - scaled.extent.minX,
             y: (size.height - scaled.extent.height) / 2 - scaled.extent.minY))
+    }
+}
+
+/// Instruction for OverlayCompositor: the time range, and how the footage is
+/// rotated (phones record sideways and flag the rotation).
+public final class OverlayInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
+    public let timeRange: CMTimeRange
+    public let enablePostProcessing = false
+    public let containsTweening = true
+    public let requiredSourceTrackIDs: [NSValue]? = [
+        NSNumber(value: OverlayCompositor.baseTrackID), NSNumber(value: OverlayCompositor.overlayTrackID),
+    ]
+    public let passthroughTrackID = kCMPersistentTrackID_Invalid
+    public let baseOrientation: CGImagePropertyOrientation
+
+    public init(timeRange: CMTimeRange, baseTransform: CGAffineTransform) {
+        self.timeRange = timeRange
+        baseOrientation = Self.orientation(of: baseTransform)
+    }
+
+    static func orientation(of t: CGAffineTransform) -> CGImagePropertyOrientation {
+        switch (t.a.rounded(), t.b.rounded(), t.c.rounded(), t.d.rounded()) {
+        case (0, 1, -1, 0): .right
+        case (0, -1, 1, 0): .left
+        case (-1, 0, 0, -1): .down
+        default: .up
+        }
     }
 }

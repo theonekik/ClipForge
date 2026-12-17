@@ -11,6 +11,7 @@ struct Inspector: View {
             if let i = model.selectedIndex, let catalog = model.catalog {
                 sceneSection(i, catalog: catalog)
                 narrationSection(i)
+                if let review = model.reviews[model.project.scenes[i].id] { reviewSection(review) }
             }
             projectSection
         }
@@ -28,7 +29,7 @@ struct Inspector: View {
         let manifest = catalog.manifest(scene.template)
         Section {
             Picker("Template", selection: model.binding(scene.id, \.template, default: scene.template)) {
-                ForEach(catalog.manifests) { Text($0.name).tag($0.id) }
+                ForEach(catalog.sceneManifests) { Text($0.name).tag($0.id) }
             }
             if let manifest {
                 ForEach(manifest.fields) { field in
@@ -68,8 +69,10 @@ struct Inspector: View {
                     ProgressView().controlSize(.small)
                     Text("Generating…").foregroundStyle(.secondary)
                 } else if let n = scene.narration, current {
-                    Label(String(format: "%.1f s · %@", n.duration, n.voice.label), systemImage: "checkmark.circle")
-                        .foregroundStyle(.secondary)
+                    Label(String(format: "%.1f s · %@", n.duration, (n.spokenBy ?? n.voice).label(in: model.settings)),
+                          systemImage: n.usedFallback ? "arrow.triangle.branch" : "checkmark.circle")
+                        .foregroundStyle(n.usedFallback ? Color.orange : Color.secondary)
+                        .help(n.fallbackReason.map { "Fallback used. \($0)" } ?? "")
                 } else if words > 0 {
                     Label(scene.narration == nil ? "Not generated" : "Script or voice changed",
                           systemImage: "exclamationmark.circle").foregroundStyle(.orange)
@@ -84,6 +87,26 @@ struct Inspector: View {
         } footer: {
             // The explainer skill's pacing: about 2.3 spoken words a second.
             Text(words > 0 ? String(format: "%d words ≈ %.1f s at 140 words a minute", words, Double(words) / 2.3) : "The scene runs at least as long as its narration.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Review
+
+    private func reviewSection(_ review: FrameReviewer.SceneReview) -> some View {
+        Section {
+            Text(review.summary).foregroundStyle(.secondary)
+            ForEach(review.issues, id: \.self) { issue in
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(issue.problem, systemImage: issue.severity == "high" ? "exclamationmark.octagon" : "exclamationmark.triangle")
+                        .foregroundStyle(issue.severity == "low" ? Color.secondary : Color.orange)
+                    if !issue.fix.isEmpty { Text(issue.fix).font(.callout).foregroundStyle(.secondary) }
+                }
+            }
+        } header: {
+            Text(review.ok ? "Vision review · passed" : "Vision review · \(review.issues.count) issue\(review.issues.count == 1 ? "" : "s")")
+        } footer: {
+            Text("\(model.settings.model(for: .vision)?.name ?? "Vision model") · \(String(format: "%.1f s", review.seconds))")
                 .foregroundStyle(.secondary)
         }
     }

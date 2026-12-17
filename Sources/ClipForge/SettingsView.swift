@@ -1,0 +1,283 @@
+import AVFoundation
+import ClipForgeCore
+import SwiftUI
+
+struct SettingsView: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        TabView {
+            Tab("Voices", systemImage: "waveform") { VoicesSettings(model: model) }
+            Tab("Models", systemImage: "cpu") { ModelsSettings(model: model) }
+        }
+        .frame(width: 620, height: 640)
+    }
+}
+
+// MARK: - Voices
+
+struct VoicesSettings: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                List {
+                    ForEach(model.settings.speechFallbacks, id: \.self) { id in
+                        HStack {
+                            Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
+                            Text(model.settings.engine(id)?.name ?? id)
+                            Spacer()
+                            if model.settings.engine(id)?.isReady != true {
+                                Text("not ready").font(.caption).foregroundStyle(.orange)
+                            }
+                            Button("Remove", systemImage: "minus.circle") {
+                                model.settings.speechFallbacks.removeAll { $0 == id }
+                            }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                        }
+                    }
+                    .onMove { model.settings.speechFallbacks.move(fromOffsets: $0, toOffset: $1) }
+                }
+                .frame(minHeight: 90)
+                Menu("Add Fallback") {
+                    ForEach(model.settings.speechEngines.filter { !model.settings.speechFallbacks.contains($0.id) }) { e in
+                        Button(e.name) { model.settings.speechFallbacks.append(e.id) }
+                    }
+                }
+                .fixedSize()
+            } header: {
+                Text("Fallback order")
+            } footer: {
+                Text("When the project's voice fails (no key, quota, server down), these engines are tried in order with their default voice. Drag to reorder.")
+                    .foregroundStyle(.secondary)
+            }
+
+            ForEach($model.settings.speechEngines) { $engine in
+                EngineEditor(engine: $engine) {
+                    model.settings.speechEngines.removeAll { $0.id == engine.id }
+                    model.settings.speechFallbacks.removeAll { $0 == engine.id }
+                } onChange: {
+                    Task { await model.refreshVoices() }
+                }
+            }
+
+            Section {
+                Menu("Add Speech Engine") {
+                    ForEach(SpeechEngine.Kind.allCases, id: \.self) { kind in
+                        Button(kind.label) { add(kind) }
+                    }
+                }
+                .fixedSize()
+            } footer: {
+                Text("“OpenAI-compatible speech API” covers any server with POST /audio/speech: OpenAI, Kokoro-FastAPI, LocalAI, Voice Studio and others.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func add(_ kind: SpeechEngine.Kind) {
+        var n = 1
+        while model.settings.engine("\(kind.rawValue)-\(n)") != nil { n += 1 }
+        model.settings.speechEngines.append(SpeechEngine(
+            id: "\(kind.rawValue)-\(n)", name: "\(kind.label) \(n)", kind: kind,
+            baseURL: kind.hasBaseURL ? "http://127.0.0.1:8880/v1" : nil))
+    }
+}
+
+struct EngineEditor: View {
+    @Binding var engine: SpeechEngine
+    var onDelete: () -> Void
+    var onChange: () -> Void
+    @State private var testStatus = ""
+    @State private var player: AVAudioPlayer?
+
+    var body: some View {
+        Section {
+            Toggle("On", isOn: $engine.enabled)
+            TextField("Name", text: $engine.name)
+            if engine.kind.hasBaseURL {
+                TextField("Server", text: optional($engine.baseURL), prompt: Text("http://127.0.0.1:8880/v1"))
+            }
+            if engine.kind.hasModel {
+                TextField("Model", text: optional($engine.model))
+            }
+            TextField("Default voice", text: optional($engine.defaultVoice))
+            if engine.kind.needsKey || engine.kind == .openAISpeech {
+                KeyField(account: engine.keychainAccount, env: $engine.keyEnv, onChange: onChange)
+            }
+            HStack {
+                Button("Test Voice") { Task { await test() } }
+                Text(testStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Spacer()
+                Button("Delete", role: .destructive, action: onDelete).buttonStyle(.borderless)
+            }
+        } header: {
+            HStack {
+                Text(engine.name)
+                Text(engine.kind.label).foregroundStyle(.secondary)
+                Spacer()
+                Circle().fill(engine.isReady ? Color.green : Color.secondary.opacity(0.4)).frame(width: 7, height: 7)
+            }
+        }
+        .onChange(of: engine) { onChange() }
+    }
+
+    private func test() async {
+        testStatus = "Generating…"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipforge-voice-test-\(UUID().uuidString)")
+        do {
+            let t0 = Date()
+            let url = try await SpeechSynthesizer(engine: engine)
+                .synthesize("This is \(engine.name), narrating for ClipForge.", voice: nil, to: dir)
+            testStatus = String(format: "OK in %.1f s", Date().timeIntervalSince(t0))
+            player = try AVAudioPlayer(contentsOf: url)
+            player?.play()
+        } catch {
+            testStatus = "\(error)"
+        }
+    }
+}
+
+// MARK: - Models
+
+struct ModelsSettings: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(ModelTask.allCases) { task in
+                    Picker(task.label, selection: route(task)) {
+                        Text("None").tag("")
+                        ForEach(model.settings.models.filter { $0.enabled && (!task.needsVision || $0.vision) }) { p in
+                            Text(p.isReady ? p.name : "\(p.name) (not ready)").tag(p.id)
+                        }
+                    }
+                }
+            } header: {
+                Text("Which model does what")
+            } footer: {
+                Text("Each task can use a different model, local or cloud. Vision review needs a model that accepts images.")
+                    .foregroundStyle(.secondary)
+            }
+
+            ForEach($model.settings.models) { $profile in
+                ModelEditor(profile: $profile) {
+                    model.settings.models.removeAll { $0.id == profile.id }
+                }
+            }
+
+            Section {
+                Button("Add Model") {
+                    var n = 1
+                    while model.settings.model("custom-\(n)") != nil { n += 1 }
+                    model.settings.models.append(ModelProfile(id: "custom-\(n)", name: "Custom model \(n)",
+                                                              baseURL: "http://127.0.0.1:8080/v1", model: "",
+                                                              vision: false, needsKey: false))
+                }
+            } footer: {
+                Text("OpenAI-compatible covers OpenAI, NVIDIA NIM, OpenRouter, Gemini, Ollama, LM Studio, llama.cpp and MLX servers.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func route(_ task: ModelTask) -> Binding<String> {
+        Binding(get: { model.settings.taskModels[task.rawValue] ?? "" },
+                set: { model.settings.taskModels[task.rawValue] = $0.isEmpty ? nil : $0 })
+    }
+}
+
+struct ModelEditor: View {
+    @Binding var profile: ModelProfile
+    var onDelete: () -> Void
+    @State private var testStatus = ""
+
+    var body: some View {
+        Section {
+            Toggle("On", isOn: $profile.enabled)
+            TextField("Name", text: $profile.name)
+            Picker("API", selection: $profile.kind) {
+                ForEach(ModelProfile.Kind.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            TextField("Server", text: $profile.baseURL)
+            TextField("Model", text: $profile.model)
+            Toggle("Accepts images (vision)", isOn: $profile.vision)
+            Toggle("Needs an API key", isOn: $profile.needsKey)
+            if profile.needsKey {
+                KeyField(account: profile.keychainAccount, env: $profile.keyEnv, onChange: {})
+            }
+            HStack {
+                Button("Test") { Task { await test() } }
+                Text(testStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Spacer()
+                Button("Delete", role: .destructive, action: onDelete).buttonStyle(.borderless)
+            }
+        } header: {
+            HStack {
+                Text(profile.name)
+                if profile.vision { Text("vision").font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                Circle().fill(profile.isReady ? Color.green : Color.secondary.opacity(0.4)).frame(width: 7, height: 7)
+            }
+        }
+    }
+
+    private func test() async {
+        guard let endpoint = profile.endpoint else { testStatus = "Bad server address"; return }
+        testStatus = "Asking…"
+        let t0 = Date()
+        do {
+            let reply = try await ModelClient(endpoint).complete(
+                system: "Reply with JSON only.", messages: [ChatMessage(.user, "Reply with {\"ok\": true}.")],
+                maxTokens: 400, json: true)
+            testStatus = String(format: "OK in %.1f s: %@", Date().timeIntervalSince(t0), String(reply.prefix(60)))
+        } catch {
+            testStatus = "\(error)"
+        }
+    }
+}
+
+// MARK: - Keys
+
+/// A key saved to the Keychain, with the environment variable used when there is none.
+struct KeyField: View {
+    let account: String
+    @Binding var env: String?
+    var onChange: () -> Void
+    @State private var key = ""
+    @State private var stored = false
+
+    var body: some View {
+        HStack {
+            SecureField("API key", text: $key, prompt: Text(stored ? "Saved in Keychain" : envPrompt))
+            Button("Save") {
+                try? Secrets.set(key.trimmingCharacters(in: .whitespacesAndNewlines), account: account)
+                key = ""; stored = true; onChange()
+            }
+            .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
+            if stored {
+                Button("Remove", role: .destructive) {
+                    try? Secrets.remove(account: account); stored = false; onChange()
+                }
+            }
+        }
+        .onAppear { stored = Secrets.isStoredInKeychain(account) }
+        TextField("Or environment variable", text: optional($env), prompt: Text("e.g. GEMINI_API_KEY"))
+            .font(.callout)
+    }
+
+    private var envPrompt: String {
+        if let env, ProcessInfo.processInfo.environment[env] != nil { return "Using $\(env)" }
+        return "Paste your key"
+    }
+}
+
+/// Edits an optional string as text; empty means nil.
+func optional(_ binding: Binding<String?>) -> Binding<String> {
+    Binding(get: { binding.wrappedValue ?? "" },
+            set: { binding.wrappedValue = $0.isEmpty ? nil : $0 })
+}

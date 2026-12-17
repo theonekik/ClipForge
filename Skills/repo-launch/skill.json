@@ -1,0 +1,11 @@
+{
+  "id": "repo-launch",
+  "name": "Repo launch",
+  "summary": "A launch video for a code repository, built from its README, screenshots and code.",
+  "icon": "chevron.left.forwardslash.chevron.right",
+  "mode": "explainer",
+  "status": "soon",
+  "defaultAspect": "landscape16x9",
+  "templates": [],
+  "rules": []
+}

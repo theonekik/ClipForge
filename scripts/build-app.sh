@@ -14,6 +14,7 @@ mkdir -p $app/Contents/MacOS $app/Contents/Resources
 cp $bin/ClipForge $app/Contents/MacOS/
 cp Support/ClipForge-Info.plist $app/Contents/Info.plist
 rsync -a --delete --exclude '.DS_Store' Templates/ $app/Contents/Resources/Templates/
+rsync -a --delete --exclude '.DS_Store' Skills/ $app/Contents/Resources/Skills/
 
 # Sign with the first Apple Development identity if there is one, else ad hoc.
 identity=$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/{print $2; exit}')

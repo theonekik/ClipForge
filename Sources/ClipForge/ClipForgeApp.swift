@@ -16,7 +16,8 @@ struct ClipForgeApp: App {
         .defaultSize(width: 1440, height: 860)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Project…") { newProject() }.keyboardShortcut("n")
+                Button("New Video…") { model.showNewVideo = true }.keyboardShortcut("n")
+                Button("New Empty Project…") { newProject() }.keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("Open Project…") { openProject() }.keyboardShortcut("o")
             }
             CommandGroup(replacing: .saveItem) {
@@ -26,6 +27,9 @@ struct ClipForgeApp: App {
                 Button("Export") { model.export() }.keyboardShortcut("e").disabled(model.isExporting)
                 Button("Narrate Changed Scenes") { Task { await model.narrateAll() } }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
+                Button("Review Frames with Vision Model") { model.reviewFrames() }
+                    .keyboardShortcut("r", modifiers: [.command, .option])
+                    .disabled(model.isReviewing)
                 Divider()
                 Button("Show Last Export in Finder") { model.revealLastExport() }.disabled(model.lastExport == nil)
             }
@@ -66,45 +70,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension UTType {
     static let clipForgeProject = UTType(exportedAs: "app.clipforge.project", conformingTo: .package)
-}
-
-struct SettingsView: View {
-    @Bindable var model: AppModel
-    @State private var fishKey = ""
-    @State private var fishStored = Secrets.isStoredInKeychain(.fishAudio)
-    @State private var status = ""
-
-    var body: some View {
-        Form {
-            Section {
-                SecureField("API key", text: $fishKey, prompt: Text(fishStored ? "Saved in Keychain" : "Paste your key"))
-                HStack {
-                    Button("Save to Keychain") {
-                        do {
-                            try Secrets.set(fishKey.trimmingCharacters(in: .whitespacesAndNewlines), for: .fishAudio)
-                            fishKey = ""; fishStored = true; status = "Saved."
-                            Task { await model.refreshVoices() }
-                        } catch { status = "Couldn't save: \(error.localizedDescription)" }
-                    }
-                    .disabled(fishKey.trimmingCharacters(in: .whitespaces).isEmpty)
-                    if fishStored {
-                        Button("Remove", role: .destructive) {
-                            try? Secrets.remove(.fishAudio); fishStored = false; status = "Removed."
-                            Task { await model.refreshVoices() }
-                        }
-                    }
-                    Spacer()
-                    Text(status).foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Fish Audio")
-            } footer: {
-                Text("Your trained Fish Audio voices appear in the voice menu. Keys are stored in the macOS Keychain, never in project files.")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        .padding(.vertical)
-    }
 }

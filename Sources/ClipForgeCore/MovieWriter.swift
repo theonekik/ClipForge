@@ -1,11 +1,12 @@
 import AVFoundation
+import VideoToolbox
 import CoreGraphics
 import CoreVideo
 
 /// Streams CGImage frames into a movie file. Frames are drawn into pooled
 /// pixel buffers and handed to the encoder immediately; nothing accumulates.
 public actor MovieWriter {
-    public enum Codec: Sendable { case h264, hevc, proRes4444 }
+    public enum Codec: Sendable { case h264, hevc, proRes4444, hevcWithAlpha }
 
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
@@ -17,8 +18,8 @@ public actor MovieWriter {
     public init(url: URL, format: RenderFormat, codec: Codec) throws {
         try? FileManager.default.removeItem(at: url)
         self.format = format
-        hasAlpha = codec == .proRes4444
-        let fileType: AVFileType = codec == .proRes4444 ? .mov : .mp4
+        hasAlpha = codec == .proRes4444 || codec == .hevcWithAlpha
+        let fileType: AVFileType = hasAlpha ? .mov : .mp4
         writer = try AVAssetWriter(outputURL: url, fileType: fileType)
 
         var settings: [String: Any] = [
@@ -34,6 +35,13 @@ public actor MovieWriter {
             settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: format.width * format.height * 3]
         case .proRes4444:
             settings[AVVideoCodecKey] = AVVideoCodecType.proRes4444
+        case .hevcWithAlpha:
+            // Graphics layers: mostly transparent, so far smaller than ProRes.
+            settings[AVVideoCodecKey] = AVVideoCodecType.hevcWithAlpha
+            settings[AVVideoCompressionPropertiesKey] = [
+                AVVideoAverageBitRateKey: format.width * format.height * 4,
+                kVTCompressionPropertyKey_TargetQualityForAlpha as String: 0.9,
+            ]
         }
         input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false

@@ -1,0 +1,18 @@
+{
+  "id": "diagram",
+  "name": "Diagram animation",
+  "summary": "Explain a system or process with diagrams that build piece by piece: nodes, then links, then labels, then focus.",
+  "icon": "point.3.connected.trianglepath.dotted",
+  "mode": "explainer",
+  "status": "ready",
+  "defaultAspect": "landscape16x9",
+  "templates": ["kinetic-title", "diagram-reveal", "key-points", "end-card"],
+  "examplePrompt": "How a request travels from your browser to a web server and back",
+  "rules": [
+    "Most scenes are diagrams. Each diagram has 3 to 5 stages with labels of 1 to 3 words.",
+    "Build in order: the stages appear, then the links, then the labels, then each stage is lit as the narration reaches it.",
+    "Narration walks the diagram in the same order the stages are lit.",
+    "Use a title scene first and an end card last; use key points only to summarise.",
+    "Never put more than one diagram's worth of information in a scene."
+  ]
+}

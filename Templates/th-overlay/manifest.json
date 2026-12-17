@@ -1,0 +1,8 @@
+{
+  "id": "th-overlay",
+  "role": "overlay",
+  "name": "Talking-head overlay",
+  "summary": "Captions and graphics drawn over presenter footage, on a transparent background.",
+  "fields": [],
+  "defaults": {}
+}

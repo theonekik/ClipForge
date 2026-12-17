@@ -1,0 +1,11 @@
+{
+  "id": "isometric",
+  "name": "Isometric",
+  "summary": "3D-looking isometric scenes of products, rooms and systems.",
+  "icon": "cube",
+  "mode": "explainer",
+  "status": "soon",
+  "defaultAspect": "landscape16x9",
+  "templates": [],
+  "rules": []
+}

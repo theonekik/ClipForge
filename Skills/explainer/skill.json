@@ -1,0 +1,19 @@
+{
+  "id": "explainer",
+  "name": "Explainer",
+  "summary": "Turn an idea into a narrated animated explainer: hook, a few clear ideas, a strong close.",
+  "icon": "sparkles.tv",
+  "mode": "explainer",
+  "status": "ready",
+  "defaultAspect": "landscape16x9",
+  "templates": ["kinetic-title", "key-points", "diagram-reveal", "big-number", "whiteboard", "end-card"],
+  "examplePrompt": "Why your phone battery drains faster in the cold",
+  "rules": [
+    "Open with a hook in the first scene: a surprising claim, question or number, not a greeting.",
+    "One idea per scene. If a sentence has two ideas, it is two scenes.",
+    "Narration runs about 140 words a minute; each scene's narration is 1 to 3 short spoken sentences.",
+    "Show, don't repeat: on-screen text is a few words that label the idea, never the narration verbatim.",
+    "Prefer a diagram when the idea is a process or a relationship, a big number when there is a striking figure, key points for a short list.",
+    "Close with an end card that gives one next step."
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "data-story",
+  "name": "Data story",
+  "summary": "A recap built around numbers, in the style of a year-in-review: one striking figure per scene.",
+  "icon": "chart.bar.xaxis",
+  "mode": "explainer",
+  "status": "ready",
+  "defaultAspect": "portrait9x16",
+  "templates": ["kinetic-title", "big-number", "key-points", "end-card"],
+  "examplePrompt": "Our open-source project's year: 12,400 stars, 310 contributors, 1.2 million downloads",
+  "rules": [
+    "Most scenes are big numbers: one figure, what it measures, and where it comes from.",
+    "Use only numbers given by the user. Never invent statistics.",
+    "Order numbers so the story builds to the most impressive one.",
+    "Open with a title scene and close with an end card."
+  ]
+}

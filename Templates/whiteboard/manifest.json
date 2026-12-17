@@ -1,0 +1,11 @@
+{
+  "id": "whiteboard",
+  "name": "Whiteboard",
+  "summary": "A heading and points written out in marker, with a hand-drawn underline and bullets.",
+  "headline": "heading",
+  "fields": [
+    {"key": "heading", "label": "Heading", "kind": "text"},
+    {"key": "points", "label": "Points", "kind": "lines", "help": "Up to 4 short points, one per line."}
+  ],
+  "defaults": {"heading": "The 50/30/20 rule", "points": ["50% needs", "30% wants", "20% savings"]}
+}
