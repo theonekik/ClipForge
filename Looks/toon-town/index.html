@@ -1,0 +1,143 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Toon town</title>
+<style>html,body{margin:0;overflow:hidden;background:#9fd3f0}canvas{display:block}
+#banner{position:absolute;left:0;right:0;display:flex;justify-content:center;pointer-events:none}
+#banner span{font-family:"Arial Black",sans-serif;font-weight:900;color:#fff;background:#e2403a;
+  border:.12em solid #1d1a22;border-radius:.3em;padding:.18em .6em;box-shadow:.12em .12em 0 #1d1a22;
+  text-transform:uppercase;white-space:nowrap}</style>
+</head><body><div id="banner"><span></span></div>
+<script type="module">
+// Toon town film look: a blocky toon world in three.js, cut to the voice.
+// Every shot gets its own camera framing (chosen from its index, so the same
+// plan draws the same film); chapters open with a title banner. Seekable to
+// any t, no clock, no randomness, laid out from the frame the host gives.
+import * as THREE from '/Templates/runtime/vendor/three.module.min.js';
+
+const W = innerWidth, H = innerHeight, portrait = H > W;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#9fd3f0');
+scene.fog = new THREE.Fog('#9fd3f0', 30, 70);
+// A narrow frame sees about half as much sideways: widen the lens (roblox-reels rule).
+const camera = new THREE.PerspectiveCamera(portrait ? 58 : 42, W / H, 0.1, 200);
+
+const steps = new Uint8Array([60, 140, 255]);
+const ramp = new THREE.DataTexture(steps, 3, 1, THREE.RedFormat);
+ramp.minFilter = ramp.magFilter = THREE.NearestFilter; ramp.needsUpdate = true;
+const toon = (c) => new THREE.MeshToonMaterial({ color: c, gradientMap: ramp });
+const inkMat = new THREE.MeshBasicMaterial({ color: '#1d1a22', side: THREE.BackSide });
+
+function block(w, h, d, color, x, y, z, parent = scene) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const m = new THREE.Mesh(g, toon(color));
+  const o = new THREE.Mesh(g, inkMat); o.scale.setScalar(1.06); m.add(o);
+  m.position.set(x, y, z); parent.add(m); return m;
+}
+
+scene.add(new THREE.HemisphereLight('#ffffff', '#6a8f5a', 1.4));
+const sun = new THREE.DirectionalLight('#fff4dd', 2.2); sun.position.set(6, 12, 8); scene.add(sun);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), toon('#7cc46a'));
+ground.rotation.x = -Math.PI / 2; scene.add(ground);
+// A small town: deterministic placement from a hash, not Math.random.
+const hash = (n) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
+const colors = ['#f2b84b', '#e86f5a', '#6fa8dc', '#f6f0e0', '#9b7fd1'];
+for (let i = 0; i < 18; i++) {
+  const ang = i / 18 * Math.PI * 2, r = 12 + hash(i) * 10;
+  const h = 2 + hash(i + 7) * 4;
+  block(3, h, 3, colors[i % colors.length], Math.cos(ang) * r, h / 2, Math.sin(ang) * r);
+}
+
+// The hero: original blocky figure (no game's avatar).
+const hero = new THREE.Group(); scene.add(hero);
+const body = block(1.2, 1.4, 0.7, '#3d7be0', 0, 2.1, 0, hero);
+const head = block(1.0, 1.0, 1.0, '#ffd8a8', 0, 3.35, 0, hero);
+const legL = block(0.55, 1.3, 0.6, '#2b2f45', -0.3, 0.75, 0, hero);
+const legR = block(0.55, 1.3, 0.6, '#2b2f45', 0.3, 0.75, 0, hero);
+const armL = block(0.45, 1.3, 0.5, '#ffd8a8', -0.9, 2.1, 0, hero);
+const armR = block(0.45, 1.3, 0.5, '#ffd8a8', 0.9, 2.1, 0, hero);
+const hat = block(1.2, 0.3, 1.2, '#e2403a', 0, 4.0, 0, hero);
+// Drawn face on a canvas texture.
+const fc = document.createElement('canvas'); fc.width = fc.height = 128;
+const fx = fc.getContext('2d');
+const face = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(fc), transparent: true }));
+face.position.set(0, 0, 0.51); head.add(face);
+function drawFace(blink, smile) {
+  fx.clearRect(0, 0, 128, 128); fx.fillStyle = '#1d1a22';
+  const eh = blink ? 3 : 16;
+  fx.fillRect(34, 50 - eh / 2, 12, eh); fx.fillRect(82, 50 - eh / 2, 12, eh);
+  fx.lineWidth = 7; fx.lineCap = 'round'; fx.strokeStyle = '#1d1a22';
+  fx.beginPath(); fx.arc(64, 74, 20, 0.15 * Math.PI, (0.85) * Math.PI); if (!smile) { fx.beginPath(); fx.moveTo(48, 88); fx.lineTo(80, 88); } fx.stroke();
+  face.material.map.needsUpdate = true;
+}
+
+
+const P = Object.assign({ shots: [], chapters: [], duration: 10, safeTop: 0.05 }, window.__params || {});
+const DUR = P.duration;
+const ss = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * x * (x * (x * 6 - 15) + 10); };
+const shots = P.shots.length ? P.shots : [{ start: 0, end: DUR, text: '' }];
+function shotAt(t) {
+  let lo = 0, hi = shots.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (shots[mid].start <= t) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+// Framings: [distance, height, angle from straight ahead of the hero, look-at
+// height]; 0 faces him head on. Portrait frames sit a little closer.
+const framings = [
+  [10, 3.2, 0.55, 2.4],  // wide, three-quarter
+  [6, 3.5, 0.15, 3.2],   // medium on the face
+  [15, 9, 0.8, 1.5],     // high wide
+  [6.5, 2.0, -0.4, 3.0], // low, looking up
+  [9, 4.2, 1.3, 2.2],    // side, the town behind
+];
+const banner = document.getElementById('banner'), bannerText = banner.querySelector('span');
+banner.style.fontSize = Math.round((portrait ? 0.034 : 0.05) * H) + 'px';
+banner.style.top = Math.round((P.safeTop + 0.04) * H) + 'px';
+// Sounds for the host to mix: a pop when the hat jumps on each chapter.
+window.EV = P.chapters.slice(1).map((c) => ({ t: c.start + 0.05, sfx: 'pop', gain: -14 }));
+
+function render(t) {
+  const i = shotAt(t), shot = shots[i], local = t - shot.start, len = Math.max(0.5, shot.end - shot.start);
+  const a = t * 0.35;
+  hero.position.set(Math.cos(a) * 4, 0, Math.sin(a) * 4);
+  hero.rotation.y = -a;
+  const sw = Math.sin(t * 6) * 0.6;
+  legL.rotation.x = sw; legR.rotation.x = -sw; armL.rotation.x = -sw; armR.rotation.x = sw;
+  body.position.y = 2.1 + Math.abs(Math.sin(t * 6)) * 0.08;
+  // Chapter start: the hat pops (a 0.6 s kick) and the title banner shows for 2.2 s.
+  let chapter = null;
+  for (const c of P.chapters) if (t >= c.start) chapter = c;
+  const k = chapter ? t - chapter.start : 9;
+  hat.position.y = 4.0 + (k > 0 && k < 0.6 ? Math.sin(k / 0.6 * Math.PI) * 1.2 : 0);
+  drawFace((t % 3.1) < 0.12, true);
+  if (chapter && P.chapters.length > 1 && k < 2.2) {
+    bannerText.textContent = chapter.title;
+    const s = k < 0.25 ? 0.6 + 0.4 * ss(k / 0.25) : k > 1.9 ? 1 - ss((k - 1.9) / 0.3) : 1;
+    banner.style.transform = 'scale(' + s + ')'; banner.style.opacity = s > 0.02 ? 1 : 0;
+  } else banner.style.opacity = 0;
+  // Each shot: its own framing, with a slow push so no frame is static.
+  const f = framings[(i * 3 + (i >> 2)) % framings.length];
+  const g = ss(local / len);
+  const dist = f[0] * (portrait ? 0.8 : 1) * (1 - 0.12 * g);
+  const ca = a + Math.PI / 2 + f[2] - g * 0.2;  // hero faces angle a + 90°
+  camera.position.set(hero.position.x + Math.cos(ca) * dist, f[1] + g * 0.4, hero.position.z + Math.sin(ca) * dist);
+  camera.lookAt(hero.position.x, f[3], hero.position.z);
+  renderer.render(scene, camera);
+}
+
+window.TEXTS = (t) => {
+  render(t);
+  if (banner.style.opacity === '0') return [];
+  const r = bannerText.getBoundingClientRect();
+  return [{ id: 'banner', text: bannerText.textContent, x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }];
+};
+window.render = render; window.DUR = DUR;
+render(0);
+window.READY = true;
+</script>
+</body></html>

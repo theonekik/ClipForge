@@ -21,5 +21,6 @@ let package = Package(
         .executableTarget(name: "spike-tts", dependencies: ["ClipForgeCore"]),
         .executableTarget(name: "spike-page", dependencies: ["ClipForgeCore"]),
         .executableTarget(name: "clipforge-cli", dependencies: ["ClipForgeCore"], linkerSettings: infoPlist),
+        .testTarget(name: "ClipForgeCoreTests", dependencies: ["ClipForgeCore"]),
     ]
 )

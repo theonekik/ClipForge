@@ -1,0 +1,90 @@
+import Foundation
+import Testing
+@testable import ClipForgeCore
+
+/// A voice track with evenly spoken words: 0.3 s a word, 0.05 s between
+/// words, 0.5 s after each sentence and 1 s between paragraphs.
+func fakeTrack(_ paragraphs: [String]) -> VoiceTrack {
+    var words: [VoiceTrack.Word] = [], t = 0.0, starts: [Double] = []
+    for (p, text) in paragraphs.enumerated() {
+        starts.append(t)
+        for w in text.split(separator: " ").map(String.init) {
+            words.append(.init(text: w, start: t, end: t + 0.3, paragraph: p, heard: true))
+            t += w.last.map { ".?!".contains($0) } == true ? 0.8 : 0.35
+        }
+        t += 1
+    }
+    return VoiceTrack(file: "t.m4a", duration: t, script: paragraphs.joined(separator: "\n\n"),
+                      voice: VoiceChoice(engine: "apple"), words: words, paragraphStarts: starts, fallbacks: [])
+}
+
+let sample = [
+    "In nineteen sixty seven, a psychologist mailed a letter to a stranger in Nebraska. The rule was simple: you could only pass it to someone you knew by first name.",
+    "Most people expected it to take hundreds of steps. It took about six.",
+]
+
+@Test func chaptersSplitOnHeadings() {
+    let c = FacelessPlan.chapters(from: "## One\nFirst para.\n\nSecond.\n## Two\nThird.")
+    #expect(c.map(\.title) == ["One", "Two"])
+    #expect(c[0].text == "First para.\n\nSecond.")
+    #expect(FacelessPlan.chapters(from: "Just text.").map(\.title) == ["Main"])
+}
+
+@Test func captionCuesStayShortAndBreakAtPunctuation() {
+    let cues = FacelessCaptions.cues(fakeTrack(sample).words, maxWords: 3, maxChars: 18, uppercase: true)
+    for cue in cues {
+        #expect(cue.words.count <= 3)
+        // A sentence end is always the last word of its cue.
+        for w in cue.words.dropLast() { #expect(!(w.w.last.map { ".?!,:".contains($0) } ?? false), "\(cue.text)") }
+        // Never ends on a glue word unless the cue is that one word.
+        if cue.words.count > 1, let last = cue.words.last {
+            #expect(!FacelessCaptions.glue.contains(VoiceTrackBuilder.normalize(last.w)), "\(cue.text)")
+        }
+        #expect(cue.e > cue.s)
+    }
+    // Cues never overlap.
+    for (a, b) in zip(cues, cues.dropFirst()) { #expect(a.e <= b.s + 1e-9) }
+}
+
+@Test func shotsCoverTheTrackWithinTheLookRange() {
+    let track = fakeTrack(sample)
+    var plan = FacelessPlan(look: "x", chapters: FacelessPlan.chapters(from: sample.joined(separator: "\n\n")), voiceTrack: track)
+    plan.shots = ShotPlanner.plan(track, minSeconds: 1.2, maxSeconds: 2.8)
+    let t = plan.timings()
+    #expect(t.first?.start == 0)
+    #expect(abs((t.last?.end ?? 0) - plan.duration) < 1e-9)
+    for (a, b) in zip(t, t.dropFirst()) { #expect(a.end == b.start) }
+    for i in plan.shots.indices.dropFirst() {
+        let prev = track.words[plan.shots[i].firstWord - 1].text
+        #expect(!FacelessCaptions.glue.contains(VoiceTrackBuilder.normalize(prev)), "cut after \(prev)")
+    }
+    // Only a single long phrase may run past the maximum.
+    #expect(t.filter { $0.end - $0.start > 2.8 + 1.5 }.isEmpty)
+}
+
+@Test func loudnessOfAKnownSine() {
+    // A 997 Hz sine at amplitude 0.1 in both channels reads −20 LUFS.
+    let n = 48_000 * 3
+    let s = (0..<n).map { Float(0.1 * sin(2 * .pi * 997 * Double($0) / 48_000)) }
+    let l = AudioMixer.integratedLoudness([s, s])
+    #expect(abs(l - -20) < 0.3, "measured \(l)")
+}
+
+@Test func limiterHoldsTheCeiling() {
+    var audio: [[Float]] = [(0..<48_000).map { Float(sin(Double($0) / 7)) * 1.8 }, [Float](repeating: 0.2, count: 48_000)]
+    AudioMixer.limit(&audio, ceiling: 0.84)
+    #expect(audio.flatMap { $0 }.map(abs).max()! <= 0.8401)
+}
+
+@Test func effectsAreDeterministic() {
+    for name in AudioMixer.effects {
+        #expect(AudioMixer.effect(name) == AudioMixer.effect(name), "\(name)")
+        #expect((AudioMixer.effect(name)?.count ?? 0) > 100)
+    }
+}
+
+@Test func fillerFindsNumbers() {
+    #expect(ShotFiller.firstNumber(["grew", "by", "60%"])?.value == 60)
+    #expect(ShotFiller.firstNumber(["$1,200", "a", "year"])?.prefix == "$")
+    #expect(ShotFiller.firstNumber(["In", "1967,"]) == nil)
+}

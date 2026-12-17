@@ -19,11 +19,17 @@ public struct Narrator: Sendable {
     public let settings: AppSettings
     public init(settings: AppSettings) { self.settings = settings }
 
-    public func narrate(_ text: String, voice: VoiceChoice, into package: ProjectPackage) async throws -> Narration {
+    /// `fallback: false` keeps to the chosen voice (a voice track must be one
+    /// voice throughout) and retries it after `retryDelays` instead.
+    public func narrate(_ text: String, voice: VoiceChoice, into package: ProjectPackage, fallback: Bool = true,
+                        retryDelays: [Double] = []) async throws -> Narration {
         try package.ensureFolders()
-        let attempts = [voice] + settings.speechFallbacks.filter { $0 != voice.engine }.map { VoiceChoice(engine: $0) }
+        let attempts = fallback
+            ? [voice] + settings.speechFallbacks.filter { $0 != voice.engine }.map { VoiceChoice(engine: $0) }
+            : Array(repeating: voice, count: retryDelays.count + 1)
         var failures: [String] = []
-        for attempt in attempts {
+        for (n, attempt) in attempts.enumerated() {
+            if !fallback, n > 0 { try await Task.sleep(for: .seconds(retryDelays[n - 1])) }
             guard let engine = settings.engine(attempt.engine) else {
                 failures.append("\(attempt.engine): not configured"); continue
             }
@@ -35,10 +41,28 @@ public struct Narrator: Sendable {
                 let digest = SHA256.hash(data: Data((attempt.label + "\n" + text).utf8))
                     .prefix(8).map { String(format: "%02x", $0) }.joined()
                 let base = package.media.appendingPathComponent("vo-\(digest)")
-                let file = try await SpeechSynthesizer(engine: engine).synthesize(text, voice: attempt.voice, to: base)
-                let duration = try await AVURLAsset(url: file).load(.duration).seconds
-                guard duration > 0.1 else { throw NarrationError.failed("empty audio") }
-                return Narration(file: file.lastPathComponent, duration: duration, sourceText: text, voice: voice,
+                // Same text and voice: reuse the clip instead of paying for it again.
+                let cached = ["mp3", "m4a", "wav", "aiff"].map { base.appendingPathExtension($0) }
+                    .first { FileManager.default.fileExists(atPath: $0.path) }
+                var file: URL
+                var duration: Double?
+                if let cached {
+                    file = cached
+                    duration = try? await AVURLAsset(url: cached).load(.duration).seconds
+                    if (duration ?? 0) <= 0.1 { try? FileManager.default.removeItem(at: cached); duration = nil }
+                } else { file = base }
+                if duration == nil {
+                    file = try await SpeechSynthesizer(engine: engine).synthesize(text, voice: attempt.voice, to: base)
+                    do {
+                        duration = try await AVURLAsset(url: file).load(.duration).seconds
+                        guard duration! > 0.1 else { throw NarrationError.failed("empty audio") }
+                    } catch {
+                        // A broken file must not be reused as a cached clip.
+                        try? FileManager.default.removeItem(at: file)
+                        throw error
+                    }
+                }
+                return Narration(file: file.lastPathComponent, duration: duration!, sourceText: text, voice: voice,
                                  spokenBy: attempt, fallbackReason: failures.isEmpty ? nil : failures.joined(separator: "; "))
             } catch {
                 failures.append("\(engine.name): \(error)")

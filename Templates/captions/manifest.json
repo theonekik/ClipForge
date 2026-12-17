@@ -1,0 +1,8 @@
+{
+  "id": "captions",
+  "name": "Captions",
+  "summary": "Word-synced captions as a transparent layer over a faceless video.",
+  "role": "overlay",
+  "fields": [],
+  "defaults": {}
+}

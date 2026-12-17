@@ -169,6 +169,12 @@ public final class TemplateRenderer: NSObject, WKNavigationDelegate {
         return (try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]]) ?? []
     }
 
+    /// A page's key for the frame at `t` (`window.__frameKey`), or nil. Two
+    /// times with the same key draw the same pixels, so the frame is reused.
+    public func frameKey(at t: Double) async throws -> String? {
+        try await evaluateString("typeof window.__frameKey === 'function' ? String(window.__frameKey(\(t))) : null")
+    }
+
     /// Seeks the template to `seconds` and returns that frame.
     public func frame(at seconds: Double) async throws -> CGImage {
         _ = try await evaluate("window.__seek(\(seconds))")

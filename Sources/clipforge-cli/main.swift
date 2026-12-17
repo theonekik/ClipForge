@@ -8,7 +8,11 @@
 //   clipforge th-still <project.clipforge> <seconds>                  composited talking-head frame
 //   clipforge engines | models                                         what Settings has configured
 //   clipforge stills  <project.clipforge> [--aspect 9:16]   (one PNG per scene, mid-scene)
-//   clipforge export  <project.clipforge> [--aspect 9:16]
+//   clipforge export  <project.clipforge> [--aspect 9:16]          faceless: every format unless --aspect
+//   clipforge looks                                                    installed faceless looks
+//   clipforge faceless <project.clipforge> <script.txt> --look id [--formats 16:9,9:16]
+//            [--voice engine:voice] [--captions pop|clean|off] [--music file] [--motion corporate]
+//            new faceless project: chapters, voice track, shots
 import AVFoundation
 import ClipForgeCore
 import Foundation
@@ -35,6 +39,13 @@ if args.first == "models" {
         print("\(m.id.padding(toLength: 24, withPad: " ", startingAt: 0)) \(m.isReady ? "ready " : (m.enabled ? "no key" : "off   ")) \(m.vision ? "vision" : "text  ") \(m.model)")
     }
     for t in ModelTask.allCases { print("\(t.label): \(settings.taskModels[t.rawValue] ?? "-")") }
+    exit(0)
+}
+if args.first == "looks" {
+    guard let root = LookCatalog.locateRoot() else { print("no Looks folder"); exit(1) }
+    for l in LookCatalog(root: root).looks {
+        print("\(l.id.padding(toLength: 16, withPad: " ", startingAt: 0)) \(l.mode.rawValue.padding(toLength: 7, withPad: " ", startingAt: 0)) \(l.kind.rawValue.padding(toLength: 10, withPad: " ", startingAt: 0)) \(l.name): \(l.summary)")
+    }
     exit(0)
 }
 guard args.count >= 2 else {
@@ -221,11 +232,70 @@ Spike.run {
         let report: @MainActor (ExportPipeline.Progress) -> Void = { p in
             if p.message != last { last = p.message; print(String(format: "%3.0f%% %@", p.fraction * 100, p.message)) }
         }
+        if project.kind == .faceless {
+            guard let looksRoot = LookCatalog.locateRoot() else { throw CocoaError(.fileNoSuchFile) }
+            let exporter = FacelessExporter(package: package, templates: catalog, looks: LookCatalog(root: looksRoot))
+            let urls: [URL]
+            if let aspect { urls = [try await exporter.export(project, aspect: aspect, progress: report)] }
+            else { urls = try await exporter.exportAll(project, progress: report) }
+            for url in urls { print("exported \(url.path)") }
+            print(String(format: "done in %.1f s, peak app memory %.0f MB", Date().timeIntervalSince(t0),
+                         MemoryProbe.footprintMB()))
+            break
+        }
         let url = project.kind == .talkingHead
             ? try await TalkingHeadExporter(package: package, catalog: catalog).export(project, progress: report)
             : try await ExportPipeline(package: package, catalog: catalog).export(project, progress: report)
         print(String(format: "exported %@ in %.1f s, peak app memory %.0f MB", url.path,
                      Date().timeIntervalSince(t0), MemoryProbe.footprintMB()))
+
+    case "faceless":
+        guard args.count >= 3, let lookID = option("--look") else {
+            print("usage: faceless <project> <script.txt> --look id [--formats 16:9,9:16] [--voice engine:voice]"); exit(2)
+        }
+        guard let looksRoot = LookCatalog.locateRoot() else { throw CocoaError(.fileNoSuchFile) }
+        let looks = LookCatalog(root: looksRoot)
+        guard let look = looks.look(lookID) else { print("unknown look \(lookID)"); exit(2) }
+        let script = try String(contentsOf: URL(fileURLWithPath: args[2]), encoding: .utf8)
+        let formats = option("--formats").map { list in
+            list.split(separator: ",").compactMap { a in AspectPreset.allCases.first { $0.shortLabel == a } }
+        } ?? look.defaultFormats
+        var project = (try? package.load()) ?? Project(title: URL(fileURLWithPath: args[1]).deletingPathExtension().lastPathComponent,
+                                                         kind: .faceless)
+        project.kind = .faceless
+        project.formats = formats
+        project.aspect = formats.first ?? .landscape16x9
+        if let v = option("--voice") { project.voice = parseVoice(v) }
+        if let c = option("--captions").flatMap(CaptionSettings.Style.init(rawValue:)) { project.captions.style = c }
+        else if let c = look.captions { project.captions = c }
+        if let m = option("--motion").flatMap(MotionStyle.init(rawValue:)) { project.motion = m }
+        var plan = project.faceless ?? FacelessPlan(look: look.id, chapters: [])
+        plan.look = look.id
+        plan.chapters = FacelessPlan.chapters(from: script)
+        if let music = option("--music") { plan.sound.music = music }
+        if !FileManager.default.fileExists(atPath: package.url.path) {
+            _ = try ProjectPackage.create(at: package.url, project: project)
+        }
+        let t0 = Date()
+        if !plan.voiceIsCurrent || plan.voiceTrack?.voice != project.voice {
+            plan.voiceTrack = try await VoiceTrackBuilder(settings: settings).build(script: plan.script, voice: project.voice,
+                                                                                    into: package) { print("  \($0)") }
+        }
+        let track = plan.voiceTrack!
+        let range = look.shotRange(for: project.aspect)
+        plan.shots = ShotPlanner.plan(track, minSeconds: range.min, maxSeconds: range.max)
+        ShotFiller.fill(&plan, look: look)
+        project.faceless = plan
+        try package.save(project)
+        package.pruneMedia(keeping: project)
+        print(String(format: "%@ · %d chapters · %.1f s voice (%.0f%% words heard) · %d shots · %@ · built in %.1f s",
+                     look.name, plan.chapters.count, track.duration, track.heardFraction * 100, plan.shots.count,
+                     formats.map(\.shortLabel).joined(separator: " + "), Date().timeIntervalSince(t0)))
+        for (i, t) in plan.timings().enumerated().prefix(12) {
+            print(String(format: "  %5.2f–%5.2f  %@  %@", t.start, t.end, plan.shots[i].template ?? "film",
+                         plan.words(of: i).map(\.text).joined(separator: " ")))
+        }
+        for f in track.fallbacks { print("  fallback: \(f)") }
 
     default:
         print("unknown command \(command)")

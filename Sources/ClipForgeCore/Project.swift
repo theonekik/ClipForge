@@ -186,7 +186,7 @@ public struct VideoScene: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-public enum ProjectKind: String, Codable, Sendable { case explainer, talkingHead }
+public enum ProjectKind: String, Codable, Sendable { case explainer, talkingHead, faceless }
 
 /// A word the presenter said, with its time in the footage.
 public struct TimedWord: Codable, Hashable, Sendable {
@@ -433,6 +433,11 @@ public struct Project: Codable, Hashable, Sendable {
     public var beats: [Beat]
     public var framing: Framing = .auto
     public var motion: MotionStyle = .corporate
+    /// The shapes this video is made in. The first is the one being edited
+    /// (`aspect` follows it); export makes every one.
+    public var formats: [AspectPreset] = []
+    /// Faceless videos: script chapters, voice track, shots, look and sound.
+    public var faceless: FacelessPlan?
 
     public init(title: String, kind: ProjectKind = .explainer, skill: String? = nil,
                 aspect: AspectPreset = .landscape16x9, fps: Int = 30,
@@ -445,6 +450,7 @@ public struct Project: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, title, kind, skill, aspect, fps, style, voice, scenes, footage, captions, beats, framing, motion
+        case formats, faceless
     }
 
     /// Reads version 1 files too (no kind, skill, footage, captions or beats).
@@ -463,7 +469,12 @@ public struct Project: Codable, Hashable, Sendable {
         beats = try c.decodeIfPresent([Beat].self, forKey: .beats) ?? []
         framing = try c.decodeIfPresent(Framing.self, forKey: .framing) ?? .auto
         motion = try c.decodeIfPresent(MotionStyle.self, forKey: .motion) ?? .corporate
+        formats = try c.decodeIfPresent([AspectPreset].self, forKey: .formats) ?? []
+        faceless = try c.decodeIfPresent(FacelessPlan.self, forKey: .faceless)
     }
+
+    /// The shapes to export: `formats`, or the current aspect for older projects.
+    public var exportFormats: [AspectPreset] { formats.isEmpty ? [aspect] : formats }
 
     public var format: RenderFormat { aspect.format(fps: fps) }
 

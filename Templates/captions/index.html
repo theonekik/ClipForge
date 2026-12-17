@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: transparent; }
+  #cap { position: absolute; left: 0; right: 0; text-align: center; white-space: nowrap; }
+  #cap .line { display: inline-block; transform-origin: 50% 50%; }
+  /* Reel: white capitals, black outline, hard shadow (keys cleanly, reads on any picture). */
+  .reel .w { font-family: "Arial Black", "SF Pro Display", sans-serif; font-weight: 900; color: #fff;
+             text-transform: uppercase; letter-spacing: .01em; margin: 0 .14em;
+             -webkit-text-stroke: .12em #000; paint-order: stroke fill;
+             text-shadow: .07em .07em 0 #000; }
+  .reel .w.key { color: #FFD21F; }
+  /* Clean: sentence-case subtitles on a soft panel, for long-form. */
+  .clean .line { background: rgba(0,0,0,.78); border-radius: .28em; padding: .14em .5em; }
+  .clean .w { font-family: -apple-system, "SF Pro Text", sans-serif; font-weight: 600; color: #fff; margin: 0 .1em; }
+  .clean .w.key { color: #FFD21F; }
+</style>
+</head>
+<body>
+<div id="cap"><span class="line"></span></div>
+<script>
+// Word-synced captions as one transparent layer over the whole video.
+// params: cues [{s, e, words:[{w, s, e, key}]}], style "reel"|"clean"|"off",
+//         size (fraction of frame height), y (centre of the text, fraction of height),
+//         duration.
+(function () {
+  const p = Object.assign({ cues: [], style: "reel", size: 0.036, y: 0.715, duration: 1 }, window.__params || {});
+  const W = innerWidth, H = innerHeight;
+  const cap = document.getElementById("cap"), line = cap.querySelector(".line");
+  cap.className = p.style === "clean" ? "clean" : "reel";
+  const px = Math.round(p.size * H);
+  cap.style.fontSize = px + "px";
+  cap.style.top = (p.y * H - px * 0.62) + "px";
+  let shown = -2;
+
+  function cueAt(t) {
+    for (let i = 0; i < p.cues.length; i++) { if (t >= p.cues[i].s && t < p.cues[i].e) return i; }
+    return -1;
+  }
+  function draw(t) {
+    const i = p.style === "off" ? -1 : cueAt(t);
+    if (i !== shown) {
+      shown = i;
+      line.innerHTML = "";
+      if (i >= 0) {
+        for (const w of p.cues[i].words) {
+          const span = document.createElement("span");
+          span.className = "w" + (w.key ? " key" : "");
+          span.textContent = w.w;
+          line.appendChild(span);
+        }
+      }
+    }
+    // Pop on the word: 0.85 → 1.06 → 1 over five frames (reel style only).
+    let k = 1;
+    if (i >= 0 && p.style === "reel") {
+      const u = (t - p.cues[i].s) / (5 / 30);
+      k = u >= 1 ? 1 : u < 0.6 ? 0.85 + (1.06 - 0.85) * (u / 0.6) : 1.06 - 0.06 * ((u - 0.6) / 0.4);
+    }
+    line.style.transform = "scale(" + k + ")";
+  }
+
+  window.TEXTS = (t) => {
+    draw(t);
+    const i = cueAt(t);
+    if (i < 0) return [];
+    const r = line.getBoundingClientRect();
+    return [{ id: "cue-" + i, text: line.textContent, x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }];
+  };
+  // Same key, same pixels: the exporter reuses the last frame instead of drawing.
+  window.__frameKey = (t) => {
+    const i = p.style === "off" ? -1 : cueAt(t);
+    if (i < 0) return "none";
+    const settled = p.style !== "reel" || t - p.cues[i].s >= 5 / 30;
+    return i + (settled ? ":s" : ":" + Math.floor(t * 30));
+  };
+  window.__seek = (t) => { draw(t); return document.body.offsetHeight; };
+  window.__duration = p.duration;
+  draw(0);
+  window.__ready = true;
+})();
+</script>
+</body>
+</html>

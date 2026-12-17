@@ -43,7 +43,10 @@ public struct ProjectPackage: Sendable, Hashable {
 
     /// Removes media files no scene refers to.
     public func pruneMedia(keeping project: Project) {
-        let used = Set(project.scenes.compactMap { $0.narration?.file })
+        var used = Set(project.scenes.compactMap { $0.narration?.file })
+        if let track = project.faceless?.voiceTrack { used.insert(track.file); used.formUnion(track.paragraphFiles) }
+        if let footage = project.footage { used.insert(footage.file) }
+        if let music = project.faceless?.sound.music, !music.hasPrefix("/") { used.insert(music) }
         let files = (try? FileManager.default.contentsOfDirectory(atPath: media.path)) ?? []
         for f in files where !used.contains(f) {
             try? FileManager.default.removeItem(at: media.appendingPathComponent(f))

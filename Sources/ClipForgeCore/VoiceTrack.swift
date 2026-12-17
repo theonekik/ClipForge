@@ -17,6 +17,9 @@ public struct VoiceTrack: Codable, Hashable, Sendable {
     }
 
     public var file: String              // in the package's media folder
+    /// The per-paragraph clips it was joined from (kept as a cache, so editing
+    /// one paragraph re-narrates only that one).
+    public var paragraphFiles: [String] = []
     public var duration: Double
     public var script: String
     public var voice: VoiceChoice
@@ -52,8 +55,9 @@ public struct VoiceTrackBuilder: Sendable {
         var fallbacks: [String] = []
         for (i, p) in paragraphs.enumerated() {
             await status("Narrating paragraph \(i + 1) of \(paragraphs.count)")
-            let n = try await narrator.narrate(p, voice: voice, into: package)
-            if let reason = n.fallbackReason { fallbacks.append("paragraph \(i + 1): \(reason)") }
+            // One voice throughout: retry the chosen voice rather than switch mid-video.
+            let n = try await narrator.narrate(p, voice: voice, into: package, fallback: false, retryDelays: [3, 10, 30])
+            if let reason = n.fallbackReason { fallbacks.append("paragraph \(i + 1) needed a retry: \(reason.prefix(160))") }
             clips.append((package.media.appendingPathComponent(n.file), n.duration))
         }
 
@@ -67,7 +71,8 @@ public struct VoiceTrackBuilder: Sendable {
         await status("Timing every word")
         let heard = try await Transcriber.transcribe(out)
         let words = Self.align(paragraphs: paragraphs, starts: starts, durations: clips.map(\.duration), heard: heard)
-        return VoiceTrack(file: out.lastPathComponent, duration: duration, script: script, voice: voice,
+        return VoiceTrack(file: out.lastPathComponent, paragraphFiles: clips.map(\.url.lastPathComponent),
+                          duration: duration, script: script, voice: voice,
                           words: words, paragraphStarts: starts, fallbacks: fallbacks)
     }
 
