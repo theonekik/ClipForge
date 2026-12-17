@@ -38,7 +38,7 @@ final class AppModel {
     var previewRevision = 0
 
     // Faceless videos
-    let looks: LookCatalog?
+    var looks: LookCatalog?
     /// The shape shown in the faceless preview.
     var previewAspect: AspectPreset = .landscape16x9
     var selectedShot: Shot.ID?
@@ -53,7 +53,7 @@ final class AppModel {
 
     init() {
         catalog = TemplateCatalog.locateRoot().flatMap { try? TemplateCatalog(root: $0) }
-        looks = LookCatalog.locateRoot().map(LookCatalog.init)
+        looks = LookCatalog.locateRoot().map { LookCatalog(root: $0) }
         skills = SkillCatalog.locateRoot().map(SkillCatalog.init) ?? SkillCatalog(root: URL(fileURLWithPath: "/nonexistent"))
         project = .sample()
         if catalog == nil { errorMessage = "ClipForge could not find its templates." }

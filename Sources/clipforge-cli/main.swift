@@ -57,7 +57,7 @@ if args.first == "look-stills" {
         var p = params
         p["width"] = format.width; p["height"] = format.height
         let r = TemplateRenderer(format: format)
-        _ = try await r.load(page: looks.folder(look.id).appendingPathComponent(page), servedFrom: root.deletingLastPathComponent(), params: p)
+        _ = try await r.load(page: looks.folder(look.id).appendingPathComponent(page), servedFrom: looks.servedRoot(look.id), params: p)
         for t in times {
             let image = try await r.frame(at: t)
             let url = URL(fileURLWithPath: "\(prefix)-\(String(format: "%05.2f", t)).png")
@@ -75,6 +75,15 @@ if args.first == "looks" {
     for l in LookCatalog(root: root).looks {
         print("\(l.id.padding(toLength: 16, withPad: " ", startingAt: 0)) \(l.mode.rawValue.padding(toLength: 7, withPad: " ", startingAt: 0)) \(l.kind.rawValue.padding(toLength: 10, withPad: " ", startingAt: 0)) \(l.name): \(l.summary)")
     }
+    exit(0)
+}
+if args.first == "studio-styles" {
+    for st in Studio.styles() { print("\(st.id.padding(toLength: 40, withPad: " ", startingAt: 0)) \(st.category): \(st.name)") }
+    print("\(Studio.styles().count) styles\(Studio.isSetUp ? "" : " (run studio-setup first)")")
+    exit(0)
+}
+if args.first == "studio-setup" {
+    Spike.run { try await Studio.setUp { print($0) }; print("ready: \(Studio.styles().count) styles") }
     exit(0)
 }
 guard args.count >= 2 else {
@@ -288,6 +297,25 @@ Spike.run {
         print(report)
         project.faceless = plan
         try package.save(project)
+
+    case "studio-look":
+        // studio-look <project with a voice track, for sample params> <style id> <new look id> [--model m]
+        guard args.count >= 4 else { print("usage: studio-look <sample project> <style id> <look id> [--model m]"); exit(2) }
+        let project = try package.load()
+        guard let plan = project.faceless, let looksRoot = LookCatalog.locateRoot() else { print("need a faceless project"); exit(2) }
+        let looks = LookCatalog(root: looksRoot)
+        guard let style = Studio.styles().first(where: { $0.id == args[2] }) else { print("unknown style \(args[2]); see studio-styles"); exit(2) }
+        let look = looks.look(plan.look)!
+        let exporter = FacelessExporter(package: package, templates: catalog, looks: looks)
+        let sample = Studio.neutralSample(exporter.filmParams(plan: plan, project: project, look: look, aspect: .landscape16x9,
+                                                              format: AspectPreset.landscape16x9.format(fps: 30)))
+        let t0 = Date()
+        let r = try await Studio.makeLook(style: style, id: args[3], builtInLooks: looksRoot, sample: sample, model: option("--model")) {
+            print("  \($0)")
+        }
+        print(String(format: "look %@ in %.0f s at %@", r.lookID, Date().timeIntervalSince(t0), r.folder.path))
+        for p in r.problems { print("  problem: \(p)") }
+        for s in r.stills { print("  still: \(s.path)") }
 
     case "shorts":
         // shorts <long project> [--count 3] [--no-design] [--export]

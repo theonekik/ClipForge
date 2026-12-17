@@ -237,7 +237,7 @@ public final class FacelessExporter {
            let cached = try? JSONDecoder().decode([AudioMixer.Cue].self, from: data) {
             return (pieces.map(\.url), cached)
         }
-        let root = looks.root.deletingLastPathComponent()
+        let root = looks.servedRoot(look.id)
         progress(0, "Opening the look")
         _ = try await renderer.load(page: looks.folder(look.id).appendingPathComponent(page), servedFrom: root,
                                     params: params.mapValues(\.foundation))

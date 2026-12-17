@@ -251,7 +251,7 @@ struct FilmPlayer: NSViewRepresentable {
         view.loadedKey = key
         let exporter = FacelessExporter(package: package, templates: catalog, looks: looks)
         let params = exporter.filmParams(plan: plan, project: model.project, look: look, aspect: aspect, format: format)
-        view.loadFilm(page: looks.folder(look.id).appendingPathComponent(page), root: looks.root.deletingLastPathComponent(),
+        view.loadFilm(page: looks.folder(look.id).appendingPathComponent(page), root: looks.servedRoot(look.id),
                       params: params, format: format, at: playback.currentTime)
         if let track = plan.voiceTrack, model.project.captions.style != .off {
             view.captions.isHidden = false

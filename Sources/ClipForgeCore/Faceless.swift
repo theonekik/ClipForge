@@ -246,24 +246,43 @@ public struct Look: Codable, Hashable, Sendable, Identifiable {
 }
 
 public struct LookCatalog: Sendable {
+    /// The built-in looks folder.
     public let root: URL
     public let looks: [Look]
+    /// Each look's folder (built-in looks, then looks made in Studio).
+    private let folders: [String: URL]
 
-    public init(root: URL) {
+    /// Built-in looks from `root`, plus the looks you made in Studio
+    /// (~/Library/Application Support/ClipForge/Looks), which win on a clash.
+    public init(root: URL, includeUser: Bool = true) {
         self.root = root
-        let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        looks = dirs.compactMap { dir in
-            guard let data = try? Data(contentsOf: dir.appendingPathComponent("look.json")) else { return nil }
-            do { return try JSONDecoder().decode(Look.self, from: data) }
-            catch { FileHandle.standardError.write(Data("look \(dir.lastPathComponent): \(error)\n".utf8)); return nil }
-        }.sorted { ($0.mode == .quick ? 0 : 1, $0.name) < ($1.mode == .quick ? 0 : 1, $1.name) }
+        var found: [String: (Look, URL)] = [:]
+        for r in [root] + (includeUser ? [Self.userRoot] : []) {
+            let dirs = (try? FileManager.default.contentsOfDirectory(at: r, includingPropertiesForKeys: nil)) ?? []
+            for dir in dirs {
+                guard let data = try? Data(contentsOf: dir.appendingPathComponent("look.json")) else { continue }
+                do { let l = try JSONDecoder().decode(Look.self, from: data); found[l.id] = (l, dir) }
+                catch { FileHandle.standardError.write(Data("look \(dir.lastPathComponent): \(error)\n".utf8)) }
+            }
+        }
+        looks = found.values.map(\.0).sorted { ($0.mode == .quick ? 0 : 1, $0.name) < ($1.mode == .quick ? 0 : 1, $1.name) }
+        folders = found.mapValues(\.1)
+    }
+
+    /// Where Studio writes the looks it makes.
+    public static var userRoot: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ClipForge/Looks")
     }
 
     public func look(_ id: String) -> Look? { looks.first { $0.id == id } }
     /// The look new faceless videos start with (Kiran's choice: Cutout tale).
     public static let defaultLookID = "cutout-tale"
     public var defaultLook: Look? { look(Self.defaultLookID) ?? looks.first }
-    public func folder(_ id: String) -> URL { root.appendingPathComponent(id) }
+    public func folder(_ id: String) -> URL { folders[id] ?? root.appendingPathComponent(id) }
+    /// The folder a look's page is served from (its looks folder's parent), so
+    /// `/Looks/<id>/…` and relative paths both resolve.
+    public func servedRoot(_ id: String) -> URL { folder(id).deletingLastPathComponent().deletingLastPathComponent() }
 
     /// `Looks` next to `Templates` (in the app bundle or the repository).
     public static func locateRoot() -> URL? {
