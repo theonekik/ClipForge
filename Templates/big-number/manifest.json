@@ -1,0 +1,18 @@
+{
+  "id": "big-number",
+  "name": "Big number",
+  "summary": "One number counts up and fills the frame, with what it measures beneath it.",
+  "headline": "label",
+  "fields": [
+    {"key": "value", "label": "Number", "kind": "number"},
+    {"key": "decimals", "label": "Decimals", "kind": "number"},
+    {"key": "prefix", "label": "Before the number", "kind": "text", "help": "For example $"},
+    {"key": "suffix", "label": "After the number", "kind": "text", "help": "For example %, ×, ms"},
+    {"key": "label", "label": "What it measures", "kind": "text"},
+    {"key": "context", "label": "Context line", "kind": "text", "help": "Where the number comes from."}
+  ],
+  "defaults": {
+    "value": 42, "decimals": 0, "prefix": "", "suffix": "%",
+    "label": "of viewers watch muted", "context": ""
+  }
+}

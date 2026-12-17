@@ -1,0 +1,16 @@
+{
+  "id": "kinetic-title",
+  "name": "Title",
+  "summary": "A large headline that builds word by word, with a kicker and a subtitle.",
+  "headline": "title",
+  "fields": [
+    {"key": "kicker", "label": "Kicker", "kind": "text", "help": "A few words above the title."},
+    {"key": "title", "label": "Title", "kind": "text", "help": "The one idea, six words or fewer."},
+    {"key": "subtitle", "label": "Subtitle", "kind": "longText"}
+  ],
+  "defaults": {
+    "kicker": "How it works",
+    "title": "Every frame, on demand",
+    "subtitle": "Seek any moment and it draws the same way every time."
+  }
+}

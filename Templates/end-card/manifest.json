@@ -1,0 +1,12 @@
+{
+  "id": "end-card",
+  "name": "End card",
+  "summary": "Name, one call to action and one detail line, holding still at the end.",
+  "headline": "cta",
+  "fields": [
+    {"key": "name", "label": "Name", "kind": "text"},
+    {"key": "cta", "label": "Call to action", "kind": "text", "help": "One next step."},
+    {"key": "detail", "label": "Detail", "kind": "text", "help": "A URL, handle or install command."}
+  ],
+  "defaults": {"name": "ClipForge", "cta": "Make your first explainer", "detail": "clipforge.app"}
+}

@@ -1,0 +1,81 @@
+import AVFoundation
+import CoreGraphics
+import CoreVideo
+
+/// Streams CGImage frames into a movie file. Frames are drawn into pooled
+/// pixel buffers and handed to the encoder immediately; nothing accumulates.
+public actor MovieWriter {
+    public enum Codec: Sendable { case h264, hevc, proRes4444 }
+
+    private let writer: AVAssetWriter
+    private let input: AVAssetWriterInput
+    private let adaptor: AVAssetWriterInputPixelBufferAdaptor
+    private let format: RenderFormat
+    private let hasAlpha: Bool
+    public private(set) var framesWritten = 0
+
+    public init(url: URL, format: RenderFormat, codec: Codec) throws {
+        try? FileManager.default.removeItem(at: url)
+        self.format = format
+        hasAlpha = codec == .proRes4444
+        let fileType: AVFileType = codec == .proRes4444 ? .mov : .mp4
+        writer = try AVAssetWriter(outputURL: url, fileType: fileType)
+
+        var settings: [String: Any] = [
+            AVVideoWidthKey: format.width,
+            AVVideoHeightKey: format.height,
+        ]
+        switch codec {
+        case .h264:
+            settings[AVVideoCodecKey] = AVVideoCodecType.h264
+            settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: format.width * format.height * 5]
+        case .hevc:
+            settings[AVVideoCodecKey] = AVVideoCodecType.hevc
+            settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: format.width * format.height * 3]
+        case .proRes4444:
+            settings[AVVideoCodecKey] = AVVideoCodecType.proRes4444
+        }
+        input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: format.width,
+            kCVPixelBufferHeightKey as String: format.height,
+        ])
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        writer.startSession(atSourceTime: .zero)
+    }
+
+    public func append(_ image: CGImage) async throws {
+        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+        guard let pool = adaptor.pixelBufferPool else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+        guard let buffer else { throw CocoaError(.fileWriteUnknown) }
+
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let ctx = CGContext(
+            data: CVPixelBufferGetBaseAddress(buffer),
+            width: format.width, height: format.height, bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+        let rect = CGRect(x: 0, y: 0, width: format.width, height: format.height)
+        if hasAlpha { ctx.clear(rect) }
+        ctx.draw(image, in: rect)
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+
+        let time = CMTime(value: CMTimeValue(framesWritten), timescale: CMTimeScale(format.fps))
+        guard adaptor.append(buffer, withPresentationTime: time) else {
+            throw writer.error ?? CocoaError(.fileWriteUnknown)
+        }
+        framesWritten += 1
+    }
+
+    public func finish() async throws {
+        input.markAsFinished()
+        await writer.finishWriting()
+        if writer.status != .completed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+    }
+}

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; }
+  body {
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    text-align: center; box-sizing: border-box; padding: 0 8vmin;
+  }
+  .name { font-size: 15vmin; font-weight: 900; letter-spacing: -.03em; line-height: 1; }
+  .rule { height: 1.2vmin; width: 0; border-radius: 1vmin; margin: 4vmin 0; }
+  .cta { font-size: 6.5vmin; font-weight: 700; line-height: 1.15; max-width: 84vw; }
+  .detail { font-size: 4.4vmin; margin-top: 3vmin; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+</style>
+</head>
+<body>
+  <div class="name" id="name"></div>
+  <div class="rule" id="rule"></div>
+  <div class="cta" id="cta"></div>
+  <div class="detail" id="detail"></div>
+<script src="../runtime/timeline.js"></script>
+<script>
+  // End card: name, one call to action, one detail, then a still hold so the
+  // last frame works as a thumbnail or loop point.
+  const p = Object.assign({
+    name: "ClipForge", cta: "Make your first explainer", detail: "clipforge.app",
+    background: "#F4F1EA", ink: "#1C1B19", accent: "#D2452C", muted: "#8A867D",
+    transparent: false, safeTop: 0.05, safeBottom: 0.05,
+  }, CF.params);
+  const $ = (id) => document.getElementById(id);
+  const nameEl = $("name"), ruleEl = $("rule"), ctaEl = $("cta"), detailEl = $("detail");
+
+  document.body.style.background = p.transparent ? "transparent" : p.background;
+  document.body.style.color = p.ink;
+  document.body.style.paddingTop = `${p.safeTop * 100}vh`;
+  document.body.style.paddingBottom = `${p.safeBottom * 100}vh`;
+  nameEl.textContent = p.name;
+  ctaEl.textContent = p.cta;
+  detailEl.textContent = p.detail; detailEl.style.color = p.muted;
+  ruleEl.style.background = p.accent;
+  const room = innerWidth * 0.86;
+  let size = parseFloat(getComputedStyle(nameEl).fontSize);
+  while (nameEl.scrollWidth > room && size > 10) { size *= 0.94; nameEl.style.fontSize = size + "px"; }
+
+  const tl = new CF.Timeline();
+  const rise = (el, start, dist = 4) => tl.add(start, 0.55, (k) => {
+    el.style.opacity = Math.min(1, Math.max(0, k));
+    el.style.transform = `translateY(${CF.lerp(dist, 0, k)}vmin)`;
+  }, "outBack");
+  rise(nameEl, 0.1, 6);
+  tl.add(0.5, 0.6, (k) => { ruleEl.style.width = `${CF.lerp(0, 24, k)}vmin`; }, "inOutCubic");
+  rise(ctaEl, 0.75);
+  rise(detailEl, 1.0);
+  tl.hold(1.55 + 1.8);  // the skill's ≥1.5 s still hold on the end card
+  CF.ready(tl);
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "id": "diagram-reveal",
+  "name": "Process diagram",
+  "summary": "Stages reveal in order (nodes, then links, then labels), each lit in turn, then a packet travels the path.",
+  "headline": "title",
+  "fields": [
+    {"key": "title", "label": "Title", "kind": "text"},
+    {"key": "nodes", "label": "Stages", "kind": "lines", "help": "3 to 5 stages, one per line, up to 3 words each."}
+  ],
+  "defaults": {
+    "title": "From script to film",
+    "nodes": ["Script", "Storyboard", "Scenes", "Export"]
+  }
+}
