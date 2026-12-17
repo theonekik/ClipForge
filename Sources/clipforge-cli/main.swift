@@ -312,7 +312,8 @@ Spike.run {
         var plan = project.faceless ?? FacelessPlan(look: look.id, chapters: [])
         plan.look = look.id
         plan.chapters = FacelessPlan.chapters(from: script)
-        if let music = option("--music") { plan.sound.music = music }
+        if let music = option("--music") { plan.sound.music = music == "none" ? nil : music }
+        else if let mood = look.music { plan.sound.music = "bed:" + mood }
         if !FileManager.default.fileExists(atPath: package.url.path) {
             _ = try ProjectPackage.create(at: package.url, project: project)
         }

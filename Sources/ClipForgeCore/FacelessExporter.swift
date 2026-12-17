@@ -317,7 +317,17 @@ public final class FacelessExporter {
 
     private func mixSound(plan: FacelessPlan, track: VoiceTrack, cues: [AudioMixer.Cue]) async throws -> URL {
         let voice = package.media.appendingPathComponent(track.file)
-        let music = plan.sound.music.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : package.media.appendingPathComponent($0) }
+        var music = plan.sound.music.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : package.media.appendingPathComponent($0) }
+        if let mood = MusicBed.mood(of: plan.sound.music) {
+            let bed = package.sceneCache.appendingPathComponent("bed-\(mood.rawValue)-\(Int(plan.duration.rounded(.up)))-v1.wav")
+            if !FileManager.default.fileExists(atPath: bed.path) {
+                let duration = plan.duration
+                try await Task.detached(priority: .userInitiated) {
+                    try MusicBed.render(mood, duration: duration, to: bed)
+                }.value
+            }
+            music = bed
+        }
         let musicStamp = music.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
         let key = ContentHash.key([Data(track.file.utf8), ContentHash.json(cues), ContentHash.json(plan.sound),
                                    Data("\(plan.duration)|\(music?.path ?? "")|\(musicStamp?.timeIntervalSince1970 ?? 0)|v1".utf8)])

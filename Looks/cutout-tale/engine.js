@@ -477,6 +477,9 @@
     if (t < t0 || (t1 && t > t1)) return;
     let k = pop(t, t0) * s; if (t1) k *= 1 - ease((t - (t1 - 0.2)) / 0.2);
     c.save(); c.translate(x, y + Math.sin(t * 2 + x) * 4); c.scale(S(k), S(k));
+    // A badge behind every icon, so each reads as a sticker, not a stray shape.
+    c.new_sub_path(); c.arc(4, 8, 98, 0, TAU); c.set_source_rgba(0, 0, 0, 0.25); c.fill();
+    c.new_sub_path(); c.arc(0, 0, 98, 0, TAU); fs(c, hexc("fbf3e2"), 5);
     switch (kind) {
       case "money":
         for (let i = 0; i < 3; i++) { c.save(); c.translate(i * 14 - 14, -i * 10); c.rotate(-0.15 + i * 0.12); rrect(c, -70, -38, 140, 76, 6); fs(c, hexc("7ab06a")); c.new_sub_path(); c.arc(0, 0, 20, 0, TAU); fs(c, hexc("a8d098"), 2.5); text_c(c, "$", 0, 11, 30, hexc("3a6a2e")); c.restore(); }
@@ -522,8 +525,11 @@
       case "book": rrect(c, -80, -56, 160, 112, 6); fs(c, hexc("8a3a3a")); rrect(c, -70, -46, 140, 92, 4); fs(c, hexc("f6ecd6"), 2); c.move_to(0, -46); c.line_to(0, 46); stroke(c, 3); break;
       case "lock": c.new_sub_path(); c.arc(0, -30, 34, PI, 0); stroke(c, 12, hexc("9aa4b0")); rrect(c, -52, -30, 104, 90, 10); fs(c, hexc("e8c04a")); break;
       case "handshake":
-        c.save(); c.rotate(-0.3); rrect(c, -100, -20, 110, 40, 18); fs(c, hexc("c98d68")); c.restore();
-        c.save(); c.rotate(0.3); rrect(c, -10, -20, 110, 40, 18); fs(c, hexc("8d5a3b")); c.restore(); break;
+        // Two sleeves meeting in a clasp.
+        c.save(); c.rotate(-0.35); rrect(c, -92, -22, 60, 44, 6); fs(c, hexc("4a6fa5"), 3); rrect(c, -36, -24, 62, 48, 22); fs(c, hexc("e0ac82"), 3); c.restore();
+        c.save(); c.rotate(0.35); rrect(c, 32, -22, 60, 44, 6); fs(c, hexc("c0533a"), 3); rrect(c, -26, -20, 62, 44, 22); fs(c, hexc("8d5a3b"), 3); c.restore();
+        for (let i = 0; i < 3; i++) { c.move_to(-8 + i * 12, -14); c.line_to(-4 + i * 12, 12); stroke(c, 3); }
+        break;
       // Added for general explainers (same flat style).
       case "brain":
         for (const [dx, dy, r] of [[-30, -20, 38], [20, -30, 40], [45, 10, 32], [-45, 18, 30], [0, 20, 36]]) { c.new_sub_path(); c.arc(dx, dy, r, 0, TAU); }

@@ -5,15 +5,38 @@
   "category": "Explainer",
   "kind": "templates",
   "mode": "quick",
-  "templates": ["kinetic-title", "big-number", "key-points", "diagram-reveal", "whiteboard", "end-card"],
-  "defaultFormats": ["landscape16x9", "portrait9x16"],
-  "shotSeconds": {"landscape": [3, 7], "portrait": [1.6, 3.5]},
-  "captions": {"style": "clean", "position": "low"},
+  "templates": [
+    "kinetic-title",
+    "big-number",
+    "key-points",
+    "diagram-reveal",
+    "whiteboard",
+    "end-card"
+  ],
+  "defaultFormats": [
+    "landscape16x9",
+    "portrait9x16"
+  ],
+  "shotSeconds": {
+    "landscape": [
+      3,
+      7
+    ],
+    "portrait": [
+      1.6,
+      3.5
+    ]
+  },
+  "captions": {
+    "style": "clean",
+    "position": "low"
+  },
   "cutSound": "whoosh",
   "chapterSound": "rise",
   "rules": [
     "One idea per shot; the words on screen are a few key words, never the whole sentence.",
     "Use a big number only when the narration says a number that matters.",
     "Key points for lists of two to four items; a process diagram for steps in order."
-  ]
+  ],
+  "music": "curious"
 }

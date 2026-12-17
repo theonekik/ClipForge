@@ -125,6 +125,20 @@ function prepare(raw, index) {
     at: Math.max(0.12, Math.min(o.kind === "versus" || o.kind === "list" ? 0.3 : s.len - 0.9, wordTime(s, o.word, 0.25 + i * 0.7))),
     text: String(o.text || "").slice(0, 60), sub: o.sub ? String(o.sub).slice(0, 40) : null,
   }));
+  // Nobody stands still: a character without a gesture reacts on the first
+  // pop-in (or mid-shot), with a beat that fits the pop-in and their pose.
+  const beatAt = ov.length ? ov[0].at : s.len * 0.4;
+  const REACT = { bigword: ["point", "shock"], counter: ["up", "happy"], stamp: ["hips", "sly"], tag: ["present", "happy"],
+    icon: ["present", "neutral"], bubble: ["point", "happy"], think: ["think", "think"], list: ["present", "neutral"], versus: ["shrug", "think"] };
+  cast.forEach((ch, i) => {
+    if (ch.gesture) return;
+    const o = ov[0], speaks = o && (o.kind === "bubble" || o.kind === "think") && (o.who | 0) === i;
+    let [g, f] = o ? (REACT[o.kind] || ["point", null]) : ["present", null];
+    if (i > 0 && !speaks) [g, f] = [ch.pose === "cross" ? "hips" : "shrug", ch.expr === "neutral" ? "happy" : null];
+    if (g === ch.pose) g = g === "point" ? "present" : g === "up" ? "point" : "point";
+    ch.gesture = g; if (!ch.feeling && f && f !== ch.expr) ch.feeling = f;
+    ch.gestureAt = Math.min(s.len - 0.5, beatAt + 0.1 + i * 0.25);
+  });
   // A list or a two-card comparison takes the stage: one character at most.
   if (ov.some((o) => o.kind === "list" || o.kind === "versus") && cast.length > 1) cast = cast.slice(0, 1);
   s.castL = cast; s.ov = ov;
@@ -154,12 +168,17 @@ function layout(s) {
   const taken = [];
   const free = (b) => !taken.some((t) => !(b.x1 < t.x0 || b.x0 > t.x1 || b.y1 < t.y0 || b.y0 > t.y1));
   // Faces and bodies count as taken, so overlays never cover them.
+  // Where the camera puts a world point, at the start and the end of the push-in.
+  s.focus = s.castL.length ? [s.castL.reduce((a, ch) => a + ch.x, 0) / s.castL.length, FEET - 260] : [960, 560];
+  const atZoom = (x, y, z, lt) => toScreen(s.focus[0] + (x - s.focus[0]) * z - lt * 5 * z, s.focus[1] + (y - s.focus[1]) * z);
   for (const ch of s.castL) {
-    const [hx, hy] = toScreen(ch.x, headY(ch) - 20), r = 90 * ch.s * (portrait ? WORLD.k : 1);
-    // Head, plus room for raised or pointing arms.
-    taken.push({ x0: hx - r * 1.9, x1: hx + r * 1.9, y0: hy - r * 1.6, y1: hy + r });
-    const [, fy] = toScreen(ch.x, FEET);
-    taken.push({ x0: hx - r * 1.2, x1: hx + r * 1.2, y0: hy, y1: fy });
+    for (const [z, lt] of [[s.zoom[0], 0], [s.zoom[1], s.len]]) {
+      const [hx, hy] = atZoom(ch.x, headY(ch) - 20, z, lt), r = 90 * ch.s * z * (portrait ? WORLD.k : 1);
+      // Head, plus room for raised or pointing arms.
+      taken.push({ x0: hx - r * 2.1, x1: hx + r * 2.1, y0: hy - r * 1.4, y1: hy + r });
+      const [, fy] = atZoom(ch.x, FEET, z, lt);
+      taken.push({ x0: hx - r * 1.3, x1: hx + r * 1.3, y0: hy, y1: fy });
+    }
   }
   const top = portrait ? VH * P.safeTop + 10 : 40;
   for (const o of s.ov) {
@@ -170,12 +189,12 @@ function layout(s) {
     if (portrait) {
       if ((o.kind === "bubble" || o.kind === "think") && speaker) {
         const [hx, hy] = toScreen(speaker.x, headY(speaker));
-        pref = [[clamp(hx, 300, VW - 300), hy - 110 - raw.h * OVS / 2]];
+        pref = [[clamp(hx, 300, VW - 300), hy - 150 - raw.h * OVS / 2]];
       }
     } else {
       const hx = speaker ? speaker.x : 960;
       pref = {
-        bubble: [[hx, headY(speaker || { who: "you", s: 1.25 }) - 170]], think: [[hx, headY(speaker || { who: "you", s: 1.25 }) - 170]],
+        bubble: [[hx, headY(speaker || { who: "you", s: 1.25 }) - 215]], think: [[hx, headY(speaker || { who: "you", s: 1.25 }) - 215]],
         tag: [[hx, 250], [hx < 960 ? hx + 360 : hx - 360, 300]], bigword: [[960, 210], [960, 330]], caption: [[960, 150]],
         stamp: [[hx + (hx > 960 ? -320 : 320), 470], [960, 180]], counter: [[640, 420], [1280, 420], [960, 360]],
         icon: [[420, 430], [1500, 430], [960, 300]], list: [[660, 500]], versus: [[960, 480]],
@@ -238,7 +257,22 @@ function sizeOf(o) {
   }
 }
 
-const shots = P.shots.length ? P.shots.map(prepare) : [prepare({ start: 0, end: P.duration, text: "", words: [] }, 0)];
+// Variety: the same set for more than three shots in a row gets broken up,
+// alternating with a neighbouring place, and a long run of one mood drifts.
+function vary(list) {
+  const ALT = { street: ["apt", "office", "plain"], apt: ["street", "night", "plain"], office: ["street", "plain", "apt"],
+    plain: ["street", "apt"], night: ["apt", "street"], stage: ["plain", "street"], dinner: ["apt", "street"], roof: ["street", "night"] };
+  let run = 0, prev = null, swaps = 0;
+  return list.map((raw) => {
+    const r = Object.assign({}, raw), set = SET_NAMES[String(r.set || "").toLowerCase()] || "plain";
+    run = set === prev ? run + 1 : 1; prev = set;
+    if (run > 3 && !(r.overlays || []).some((o) => o && (o.kind === "list" || o.kind === "versus"))) {
+      r.set = (ALT[set] || ["plain"])[swaps++ % (ALT[set] || ["plain"]).length]; run = 0; prev = null;
+    }
+    return r;
+  });
+}
+const shots = P.shots.length ? vary(P.shots).map(prepare) : [prepare({ start: 0, end: P.duration, text: "", words: [] }, 0)];
 // Sounds for the host to mix, one per pop-in.
 const SFX = { tag: "pop", icon: "pop", bubble: "pop", think: "pop", stamp: "thump", bigword: "whoosh", caption: "whoosh", counter: "tick", list: "tick", versus: "whoosh" };
 window.EV = shots.flatMap((s) => s.ov.map((o) => ({ t: s.start + o.at, sfx: SFX[o.kind] || "pop", gain: o.kind === "stamp" ? -11 : -15 })));
@@ -330,7 +364,7 @@ function render(t) {
   c.set_source_rgb(0, 0, 0); c.paint();
   const z = lerp(s.zoom[0], s.zoom[1], ease(lt / s.len));
   // World camera: slow push-in and drift, with parallax by depth.
-  const focus = s.castL.length ? [s.castL.reduce((a, ch) => a + ch.x, 0) / s.castL.length, FEET - 260] : [960, 560];
+  const focus = s.focus;
   const cam = (depth) => {
     ctx.setTransform(unit, 0, 0, unit, 0, 0);
     if (portrait) { c.translate(VW / 2, WORLD.feetY); c.scale(WORLD.k); c.translate(-WORLD.cx, -FEET); }

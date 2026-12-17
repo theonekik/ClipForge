@@ -231,6 +231,8 @@ public struct Look: Codable, Hashable, Sendable, Identifiable {
     /// Sound on every cut ("pop", "whoosh", "tick", or none) and at chapter starts.
     public var cutSound: String?
     public var chapterSound: String?
+    /// The made-on-Mac music bed this look starts with ("warm", "curious", …).
+    public var music: String?
     /// Rules for the writing and planning models.
     public var rules: [String]
     /// What each shot's params mean, for the planning model.

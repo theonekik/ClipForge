@@ -6,9 +6,27 @@
   "kind": "film",
   "mode": "quick",
   "page": "index.html",
-  "defaultFormats": ["portrait9x16", "landscape16x9"],
-  "shotSeconds": {"landscape": [2.5, 5], "portrait": [1.2, 2.8]},
-  "captions": {"style": "pop", "position": "low"},
+  "defaultFormats": [
+    "portrait9x16",
+    "landscape16x9"
+  ],
+  "shotSeconds": {
+    "landscape": [
+      2.5,
+      5
+    ],
+    "portrait": [
+      1.2,
+      2.8
+    ]
+  },
+  "captions": {
+    "style": "pop",
+    "position": "low"
+  },
   "cutSound": "tick",
-  "rules": ["Short, punchy sentences; one beat per line."]
+  "rules": [
+    "Short, punchy sentences; one beat per line."
+  ],
+  "music": "upbeat"
 }
