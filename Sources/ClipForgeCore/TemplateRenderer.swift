@@ -175,6 +175,35 @@ public final class TemplateRenderer: NSObject, WKNavigationDelegate {
         try await evaluateString("typeof window.__frameKey === 'function' ? String(window.__frameKey(\(t))) : null")
     }
 
+    /// Moves the page to `t` in one round trip: asks its frame key and seeks
+    /// only when the key differs from `lastKey`. `same` means the picture
+    /// hasn't changed, so the last snapshot can be reused.
+    public func step(to t: Double, lastKey: String?) async throws -> (key: String?, same: Bool) {
+        let last = lastKey.map { "'" + $0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'" } ?? "null"
+        let js = "(function(t,last){var k=typeof window.__frameKey==='function'?String(window.__frameKey(t)):null;"
+            + "if(k!==null&&k===last)return '='+k;window.__seek(t);return k===null?'':'+'+k;})(\(t),\(last))"
+        let r = try await evaluateString(js) ?? ""
+        if r.hasPrefix("=") { return (String(r.dropFirst()), true) }
+        return (r.isEmpty ? nil : String(r.dropFirst()), false)
+    }
+
+    /// The page as it is drawn now.
+    public func snapshot() async throws -> CGImage {
+        let config = WKSnapshotConfiguration()
+        config.afterScreenUpdates = true
+        let image: NSImage = try await withCheckedThrowingContinuation { c in
+            webView.takeSnapshot(with: config) { image, error in
+                if let image { c.resume(returning: image) }
+                else { c.resume(throwing: RenderError.snapshotFailed(error?.localizedDescription ?? "nil")) }
+            }
+        }
+        var rect = NSRect(x: 0, y: 0, width: format.width, height: format.height)
+        guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
+            throw RenderError.snapshotFailed("no CGImage")
+        }
+        return cg
+    }
+
     /// Seeks the template to `seconds` and returns that frame.
     public func frame(at seconds: Double) async throws -> CGImage {
         _ = try await evaluate("window.__seek(\(seconds))")

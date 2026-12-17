@@ -78,11 +78,33 @@ public final class FacelessExporter {
         self.renderer = renderer
         renderer.resize(to: format)
 
-        // 1. Pictures.
+        // Sound needs only the timings and the page's cues, so it mixes on
+        // other cores while the pages draw.
+        let startMix = { (events: [AudioMixer.Cue]) -> Task<URL, Error> in
+            var cues = events
+            if plan.sound.effects {
+                if let cut = look.cutSound {
+                    for t in timings.dropFirst() { cues.append(.init(time: t.start, sound: cut, gain: -16)) }
+                }
+                if let chapter = look.chapterSound {
+                    for range in plan.shotsByChapter.dropFirst() where range.lowerBound < timings.count {
+                        cues.append(.init(time: timings[range.lowerBound].start, sound: chapter, gain: -12))
+                    }
+                }
+            } else { cues = [] }
+            return Task { try await self.mixSound(plan: plan, track: track, cues: cues) }
+        }
+        var mixTask: Task<URL, Error>?
+
+        // 1 + 2. Pictures and captions, drawn together by a pool of pages.
         var pieces: [URL] = []
+        var captionPieces: [URL] = []
         var pageEvents: [AudioMixer.Cue] = []
+        let captionStyle = look.captions?.style ?? project.captions.style
+        let wantCaptions = project.captions.style != .off && captionStyle != .off
         switch look.kind {
         case .templates:
+            mixTask = startMix([])
             for i in plan.shots.indices {
                 try Task.checkCancellation()
                 let frames = bounds[i + 1] - bounds[i]
@@ -93,45 +115,51 @@ public final class FacelessExporter {
                                    message: "Drawing shot \(i + 1) of \(plan.shots.count)"))
                 })
             }
+            if wantCaptions {
+                let jobs = captionJobs(track: track, style: project.captions.style, aspect: aspect, format: format,
+                                       frames: totalFrames)
+                captionPieces = jobs.map(\.url)
+                try await runJobs(jobs.filter { !FileManager.default.fileExists(atPath: $0.url.path) }, format: format,
+                                  first: renderer) { f in progress(.init(fraction: 0.6 + f * 0.2, message: "Drawing captions")) }
+            }
         case .film:
-            let film = try await renderFilm(plan: plan, project: project, look: look, aspect: aspect, format: format,
-                                            bounds: bounds, renderer: renderer) { f, label in
-                progress(.init(fraction: f * 0.6, message: label))
+            let film = try await filmJobs(plan: plan, project: project, look: look, aspect: aspect, format: format,
+                                          bounds: bounds, renderer: renderer) { f, label in
+                progress(.init(fraction: f * 0.8, message: label))
             }
-            pieces = film.pieces
+            pieces = film.jobs.map(\.url)
             pageEvents = film.events
-        }
-
-        // 2. Captions.
-        var captionsURL: URL?
-        let captionStyle = look.captions?.style ?? project.captions.style
-        if project.captions.style != .off && captionStyle != .off {
-            captionsURL = try await renderCaptions(track: track, style: project.captions.style, aspect: aspect,
-                                                   format: format, frames: totalFrames, renderer: renderer) { f in
-                progress(.init(fraction: 0.6 + f * 0.2, message: "Drawing captions"))
+            mixTask = startMix(pageEvents)
+            var jobs = film.jobs
+            if wantCaptions {
+                let caps = captionJobs(track: track, style: project.captions.style, aspect: aspect, format: format,
+                                       frames: totalFrames)
+                captionPieces = caps.map(\.url)
+                jobs += caps
+            }
+            let missing = jobs.filter { !FileManager.default.fileExists(atPath: $0.url.path) }
+            let t0 = Date()
+            try await runJobs(missing, format: format, first: renderer) { f in
+                progress(.init(fraction: f * 0.8, message: "Drawing pictures and captions"))
+            }
+            if !missing.isEmpty {
+                FileHandle.standardError.write(Data(String(format: "drew %d pieces (%d frames) in %.1f s with %d pages\n",
+                    missing.count, missing.map(\.frames).reduce(0, +), Date().timeIntervalSince(t0),
+                    min(Self.workers, missing.count)).utf8))
             }
         }
 
-        // 3. Sound.
+        // 3. Sound, mixed in the background while the pictures were drawn.
         progress(.init(fraction: 0.8, message: "Mixing sound"))
-        var cues = pageEvents
-        if plan.sound.effects {
-            if let cut = look.cutSound {
-                for t in timings.dropFirst() { cues.append(.init(time: t.start, sound: cut, gain: -16)) }
-            }
-            if let chapter = look.chapterSound {
-                for range in plan.shotsByChapter.dropFirst() where range.lowerBound < timings.count {
-                    cues.append(.init(time: timings[range.lowerBound].start, sound: chapter, gain: -12))
-                }
-            }
-        } else { cues = [] }
-        let mix = try await mixSound(plan: plan, track: track, cues: cues)
+        let mix = try await (mixTask ?? startMix(pageEvents)).value
 
         // 4. Composite and encode.
         progress(.init(fraction: 0.85, message: "Encoding MP4"))
         let out = output ?? Self.exportURL(project, aspect: aspect, package: package)
-        try await compose(pieces: pieces, captions: captionsURL, audio: mix, format: format,
+        let t1 = Date()
+        try await compose(pieces: pieces, captions: captionPieces, audio: mix, format: format,
                           duration: Double(totalFrames) / fps, to: out)
+        FileHandle.standardError.write(Data(String(format: "encoded MP4 in %.1f s\n", Date().timeIntervalSince(t1)).utf8))
         progress(.init(fraction: 1, message: "Exported"))
         return out
     }
@@ -166,7 +194,7 @@ public final class FacelessExporter {
         if FileManager.default.fileExists(atPath: url.path) { progress(1); return url }
         _ = try await renderer.load(template: templates.entry(template), root: templates.root,
                                     params: params.mapValues(\.foundation), transparent: false)
-        try await write(url: url, frames: frames, codec: .hevc, format: format, renderer: renderer,
+        try await Self.write(url: url, frames: frames, codec: .hevc, format: format, renderer: renderer,
                         start: 0, progress: progress)
         return url
     }
@@ -210,37 +238,74 @@ public final class FacelessExporter {
         return p
     }
 
-    private func renderFilm(plan: FacelessPlan, project: Project, look: Look, aspect: AspectPreset,
-                            format: RenderFormat, bounds: [Int], renderer: TemplateRenderer,
-                            progress: @MainActor (Double, String) -> Void) async throws
-        -> (pieces: [URL], events: [AudioMixer.Cue]) {
+    /// One piece of video to draw: `frames` frames from frame `from` of a page.
+    struct Job {
+        enum Page { case film(page: URL, root: URL, params: [String: Any]), captions(params: [String: Any]) }
+        let url: URL
+        let from: Int
+        let frames: Int
+        let codec: MovieWriter.Codec
+        let page: Page
+        let pageKey: String
+    }
+
+    /// How many pages draw at once. Each is its own WebKit process, so they
+    /// run on separate cores; past four the encoder and GPU are the limit.
+    static var workers: Int {
+        if let s = ProcessInfo.processInfo.environment["CLIPFORGE_RENDER_WORKERS"], let n = Int(s), n > 0 { return n }
+        return max(1, min(4, ProcessInfo.processInfo.activeProcessorCount / 2))
+    }
+
+    /// The film look's pieces: each chapter, cut at shot boundaries into parts
+    /// of about 15 seconds so several pages can draw one chapter at once. A
+    /// part's cache key is its chapter's content and its frame range, so an
+    /// edit re-draws only its own chapter.
+    private func filmJobs(plan: FacelessPlan, project: Project, look: Look, aspect: AspectPreset,
+                          format: RenderFormat, bounds: [Int], renderer: TemplateRenderer,
+                          progress: @MainActor (Double, String) -> Void) async throws
+        -> (jobs: [Job], events: [AudioMixer.Cue]) {
         guard let page = look.page else { throw ExportError.unknownLook(look.id) }
         let params = filmParams(plan: plan, project: project, look: look, aspect: aspect, format: format)
         let source = looks.sourceData(look.id) + templates.sourceData("runtime")
-        let chapters = plan.shotsByChapter
-        // One piece per chapter, keyed by the chapter's own shots and frames,
-        // plus everything that isn't per shot.
         var shared = params; shared["shots"] = nil; shared["chapters"] = nil; shared["duration"] = nil
-        var pieces: [(url: URL, from: Int, to: Int)] = []
-        for (ci, range) in chapters.enumerated() {
-            let from = bounds[range.lowerBound], to = ci + 1 == chapters.count ? bounds.last! : bounds[range.upperBound]
+        let maxPart = 15 * format.fps
+        let pageURL = looks.folder(look.id).appendingPathComponent(page)
+        let root = looks.servedRoot(look.id)
+        let foundation = params.mapValues(\.foundation)
+        let pageKey = "film-" + ContentHash.key([source, ContentHash.json(params)])
+        var jobs: [Job] = []
+        for (ci, range) in plan.shotsByChapter.enumerated() {
             let own = Array(params["shots"]?.array?[range] ?? [])
-            let key = ContentHash.key([source, ContentHash.json(shared), ContentHash.json(own),
-                                       Data("\(format.width)x\(format.height)@\(format.fps)#\(from)-\(to)".utf8)])
-            pieces.append((package.sceneCache.appendingPathComponent("film-\(look.id)-\(ci)-\(key).mp4"), from, to))
+            let chapterKey = ContentHash.key([source, ContentHash.json(shared), ContentHash.json(own)])
+            let end = ci + 1 == plan.shotsByChapter.count ? bounds.last! : bounds[range.upperBound]
+            var first = range.lowerBound
+            while first < range.upperBound {
+                let from = bounds[first]
+                let stop = { (e: Int) in e < range.upperBound ? bounds[e] : end }
+                // Grow the part shot by shot while it stays under maxPart (always at least one shot).
+                var e = first + 1
+                while e < range.upperBound, stop(e + 1) - from <= maxPart { e += 1 }
+                if end - stop(e) < format.fps * 4 { e = range.upperBound }   // no tiny tail parts
+                let to = stop(e)
+                first = e
+                guard to > from else { continue }
+                let key = ContentHash.key([Data(chapterKey.utf8),
+                                           Data("\(format.width)x\(format.height)@\(format.fps)#\(from)-\(to)".utf8)])
+                jobs.append(Job(url: package.sceneCache.appendingPathComponent("film-\(look.id)-\(ci)-\(key).mp4"),
+                                from: from, frames: to - from, codec: .hevc,
+                                page: .film(page: pageURL, root: root, params: foundation), pageKey: pageKey))
+            }
         }
-        let missing = pieces.filter { !FileManager.default.fileExists(atPath: $0.url.path) }
-        var events: [AudioMixer.Cue] = []
+        jobs = jobs.filter { $0.frames > 0 }
         let eventsURL = package.sceneCache.appendingPathComponent(
             "events-\(ContentHash.key([source, ContentHash.json(params)])).json")
-        if missing.isEmpty, let data = try? Data(contentsOf: eventsURL),
+        if let data = try? Data(contentsOf: eventsURL),
            let cached = try? JSONDecoder().decode([AudioMixer.Cue].self, from: data) {
-            return (pieces.map(\.url), cached)
+            return (jobs, cached)
         }
-        let root = looks.servedRoot(look.id)
         progress(0, "Opening the look")
-        _ = try await renderer.load(page: looks.folder(look.id).appendingPathComponent(page), servedFrom: root,
-                                    params: params.mapValues(\.foundation))
+        _ = try await renderer.load(page: pageURL, servedFrom: root, params: foundation)
+        var events: [AudioMixer.Cue] = []
         for e in try await renderer.events() {
             guard let t = (e["t"] as? NSNumber)?.doubleValue else { continue }
             let sound = (e["sfx"] as? String) ?? (e["sound"] as? String) ?? (e["type"] as? String) ?? ""
@@ -248,19 +313,66 @@ public final class FacelessExporter {
             events.append(.init(time: t, sound: sound, gain: (e["gain"] as? NSNumber)?.doubleValue ?? -12))
         }
         try? JSONEncoder().encode(events).write(to: eventsURL)
-        let total = Double(max(1, missing.map { $0.to - $0.from }.reduce(0, +)))
-        var done = 0.0
-        for (ci, piece) in pieces.enumerated() where !FileManager.default.fileExists(atPath: piece.url.path) {
-            try Task.checkCancellation()
-            let frames = piece.to - piece.from
-            guard frames > 0 else { continue }
-            try await write(url: piece.url, frames: frames, codec: .hevc, format: format, renderer: renderer,
-                            start: piece.from) { f in
-                progress((done + f * Double(frames)) / total, "Drawing chapter \(ci + 1) of \(pieces.count)")
+        return (jobs, events)
+    }
+
+    /// Draws `jobs` with a pool of pages working at once (the first is
+    /// `first`), each taking the next piece when it finishes one.
+    private func runJobs(_ jobs: [Job], format: RenderFormat, first: TemplateRenderer,
+                         progress: @escaping @MainActor (Double) -> Void) async throws {
+        guard !jobs.isEmpty else { return }
+        // Longest first, so the pool finishes together.
+        let queue = JobQueue(jobs.sorted { $0.frames > $1.frames })
+        let total = Double(max(1, jobs.map(\.frames).reduce(0, +)))
+        let count = min(Self.workers, jobs.count)
+        let tasks = (0..<count).map { w in
+            Task { @MainActor in
+                try await self.work(queue: queue, renderer: w == 0 ? first : TemplateRenderer(format: format),
+                                    format: format, total: total, progress: progress)
             }
-            done += Double(frames)
         }
-        return (pieces.filter { $0.to > $0.from }.map(\.url), events)
+        try await withTaskCancellationHandler {
+            do { for t in tasks { try await t.value } }
+            catch { tasks.forEach { $0.cancel() }; throw error }
+        } onCancel: { tasks.forEach { $0.cancel() } }
+    }
+
+    /// One page of the pool: draws pieces from the queue until it's empty.
+    private func work(queue: JobQueue, renderer: TemplateRenderer, format: RenderFormat, total: Double,
+                      progress: @escaping @MainActor (Double) -> Void) async throws {
+        renderer.resize(to: format)
+        var loaded: String?
+        while let item = queue.take() {
+            try Task.checkCancellation()
+            let n = item.index, job = item.job
+            if loaded != job.pageKey {
+                switch job.page {
+                case .film(let page, let root, let params):
+                    _ = try await renderer.load(page: page, servedFrom: root, params: params)
+                case .captions(let params):
+                    _ = try await renderer.load(template: templates.entry("captions"), root: templates.root,
+                                                params: params, transparent: true)
+                }
+                loaded = job.pageKey
+            }
+            try await Self.write(url: job.url, frames: job.frames, codec: job.codec, format: format,
+                                 renderer: renderer, start: job.from) { f in
+                queue.progress[n] = f * Double(job.frames)
+                progress(queue.progress.values.reduce(0, +) / total)
+            }
+        }
+    }
+
+    @MainActor final class JobQueue {
+        private var jobs: [Job]
+        private var next = 0
+        var progress: [Int: Double] = [:]
+        init(_ jobs: [Job]) { self.jobs = jobs }
+        func take() -> (index: Int, job: Job)? {
+            guard next < jobs.count else { return nil }
+            defer { next += 1 }
+            return (next, jobs[next])
+        }
     }
 
     // MARK: Captions
@@ -283,37 +395,40 @@ public final class FacelessExporter {
         ]
     }
 
-    private func renderCaptions(track: VoiceTrack, style: CaptionSettings.Style, aspect: AspectPreset,
-                                format: RenderFormat, frames: Int, renderer: TemplateRenderer,
-                                progress: @MainActor (Double) -> Void) async throws -> URL {
+    /// The caption layer in parts of about a minute, drawn alongside the pictures.
+    private func captionJobs(track: VoiceTrack, style: CaptionSettings.Style, aspect: AspectPreset,
+                             format: RenderFormat, frames: Int) -> [Job] {
         let params = Self.captionParams(track: track, style: style, aspect: aspect,
                                         duration: Double(frames) / Double(format.fps))
         let key = ContentHash.key([templates.sourceData("captions"), ContentHash.json(params),
                                    Data("\(format.width)x\(format.height)@\(format.fps)#\(frames)".utf8)])
-        let url = package.sceneCache.appendingPathComponent("captions-\(key).mov")
-        if FileManager.default.fileExists(atPath: url.path) { progress(1); return url }
-        _ = try await renderer.load(template: templates.entry("captions"), root: templates.root,
-                                    params: params.mapValues(\.foundation), transparent: true)
-        try await write(url: url, frames: frames, codec: .hevcWithAlpha, format: format, renderer: renderer,
-                        start: 0, progress: progress)
-        return url
+        let part = 60 * format.fps
+        let parts = max(1, Int((Double(frames) / Double(part)).rounded()))
+        let size = Int((Double(frames) / Double(parts)).rounded(.up))
+        let foundation = params.mapValues(\.foundation)
+        return stride(from: 0, to: frames, by: size).map { from in
+            let n = min(size, frames - from)
+            return Job(url: package.sceneCache.appendingPathComponent("captions-\(key)-\(from).mov"), from: from, frames: n,
+                       codec: .hevcWithAlpha, page: .captions(params: foundation), pageKey: "captions-" + key)
+        }
     }
 
     /// Writes `frames` frames starting at frame `start` of the loaded page.
     /// Frames whose `__frameKey` matches the previous one reuse its image.
-    private func write(url: URL, frames: Int, codec: MovieWriter.Codec, format: RenderFormat,
-                       renderer: TemplateRenderer, start: Int, progress: @MainActor (Double) -> Void) async throws {
+    private static func write(url: URL, frames: Int, codec: MovieWriter.Codec, format: RenderFormat,
+                              renderer: TemplateRenderer, start: Int, progress: @MainActor (Double) -> Void) async throws {
         let partial = url.deletingPathExtension().appendingPathExtension("partial." + url.pathExtension)
         let writer = try MovieWriter(url: partial, format: format, codec: codec)
         var lastKey: String?, lastImage: CGImage?
         for i in 0..<frames {
             try Task.checkCancellation()
             let t = Double(start + i) / Double(format.fps)
-            let key = try await renderer.frameKey(at: t)
-            if let key, key == lastKey, let image = lastImage {
+            // One round trip: the page seeks only when the frame's key changed.
+            let (key, same) = try await renderer.step(to: t, lastKey: lastKey)
+            if same, let image = lastImage {
                 try await writer.append(image)
             } else {
-                let image = try await renderer.frame(at: t)
+                let image = try await renderer.snapshot()
                 try await writer.append(image)
                 lastKey = key; lastImage = image
             }
@@ -359,7 +474,7 @@ public final class FacelessExporter {
 
     // MARK: Composite
 
-    private func compose(pieces: [URL], captions: URL?, audio: URL, format: RenderFormat, duration: Double,
+    private func compose(pieces: [URL], captions: [URL], audio: URL, format: RenderFormat, duration: Double,
                          to out: URL) async throws {
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: OverlayCompositor.baseTrackID)
@@ -374,20 +489,23 @@ public final class FacelessExporter {
         }
         let total = cursor
         var videoComposition: AVMutableVideoComposition?
-        if let captions {
-            let asset = AVURLAsset(url: captions)
-            if let source = try await asset.loadTracks(withMediaType: .video).first,
-               let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: OverlayCompositor.overlayTrackID) {
+        if !captions.isEmpty,
+           let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: OverlayCompositor.overlayTrackID) {
+            var at = CMTime.zero
+            for url in captions where at < total {
+                let asset = AVURLAsset(url: url)
+                guard let source = try await asset.loadTracks(withMediaType: .video).first else { continue }
                 let d = try await asset.load(.duration)
-                try track.insertTimeRange(CMTimeRange(start: .zero, duration: min(d, total)), of: source, at: .zero)
-                let vc = AVMutableVideoComposition()
-                vc.customVideoCompositorClass = OverlayCompositor.self
-                vc.renderSize = CGSize(width: format.width, height: format.height)
-                vc.frameDuration = CMTime(value: 1, timescale: CMTimeScale(format.fps))
-                vc.instructions = [OverlayInstruction(timeRange: CMTimeRange(start: .zero, duration: total),
-                                                      baseTransform: .identity, framing: .fill)]
-                videoComposition = vc
+                try track.insertTimeRange(CMTimeRange(start: .zero, duration: min(d, total - at)), of: source, at: at)
+                at = at + d
             }
+            let vc = AVMutableVideoComposition()
+            vc.customVideoCompositorClass = OverlayCompositor.self
+            vc.renderSize = CGSize(width: format.width, height: format.height)
+            vc.frameDuration = CMTime(value: 1, timescale: CMTimeScale(format.fps))
+            vc.instructions = [OverlayInstruction(timeRange: CMTimeRange(start: .zero, duration: total),
+                                                  baseTransform: .identity, framing: .fill)]
+            videoComposition = vc
         }
         // Audio last: an automatic track ID would otherwise take the overlay's.
         let audioAsset = AVURLAsset(url: audio)
