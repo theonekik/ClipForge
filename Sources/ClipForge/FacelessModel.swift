@@ -283,73 +283,89 @@ extension AppModel {
     // MARK: Review
 
     struct Check: Identifiable {
-        enum Level { case ok, warn, fail }
+        enum Level: Int { case ok, warn, fail }
+        enum Group: String, CaseIterable {
+            case voice = "Voice", hook = "Hook", timing = "Pop-in timing", repeats = "Repeated pop-ins",
+                 pauses = "Pauses", pacing = "Pacing", format = "Format"
+            var icon: String {
+                switch self {
+                case .voice: "waveform"
+                case .hook: "bolt"
+                case .timing: "clock"
+                case .repeats: "square.on.square"
+                case .pauses: "pause"
+                case .pacing: "metronome"
+                case .format: "rectangle.portrait"
+                }
+            }
+        }
         let id = UUID()
         let level: Level
+        let group: Group
         let text: String
         var shot: Shot.ID?
     }
 
-    /// Plain checks a person would make before publishing.
+    /// The facts a review shows at a glance.
+    struct ReviewStats {
+        var length = 0.0, shots = 0, chapters = 0, popinShare = 0.0, heard = 0.0
+    }
+
+    var reviewStats: ReviewStats {
+        guard let plan = project.faceless else { return .init() }
+        let withPop = plan.shots.filter { $0.template != nil || !($0.params["overlays"]?.array ?? []).isEmpty }.count
+        return ReviewStats(length: plan.duration, shots: plan.shots.count, chapters: plan.chapters.count,
+                           popinShare: plan.shots.isEmpty ? 0 : Double(withPop) / Double(plan.shots.count),
+                           heard: plan.voiceTrack?.heardFraction ?? 0)
+    }
+
+    /// Problems worth a look before publishing (only problems, grouped).
     var facelessChecks: [Check] {
         guard let plan = project.faceless else { return [] }
         var out: [Check] = []
-        if let track = plan.voiceTrack {
-            out.append(track.heardFraction >= 0.9 ? Check(level: .ok, text: String(format: "Every word is timed (%.0f%% heard)", track.heardFraction * 100))
-                       : Check(level: .warn, text: String(format: "Only %.0f%% of words were heard clearly; captions may drift", track.heardFraction * 100)))
-            for f in track.fallbacks { out.append(Check(level: .warn, text: "Voice: \(f)")) }
-        } else { out.append(Check(level: .fail, text: "No voice yet")) }
-        if !plan.voiceIsCurrent && plan.voiceTrack != nil { out.append(Check(level: .fail, text: "The script changed: rebuild the voice")) }
-        let timings = plan.timings()
-        // Hook: something on screen in the first two seconds.
-        if let first = plan.shots.first {
-            let hasPop = (first.params["overlays"]?.array?.isEmpty == false) || first.template != nil
-            out.append(hasPop ? Check(level: .ok, text: "The first shot has a hook on screen", shot: first.id)
-                       : Check(level: .warn, text: "The first shot has nothing on screen to hook the viewer", shot: first.id))
+        guard let track = plan.voiceTrack else { return [Check(level: .fail, group: .voice, text: "No voice yet")] }
+        if !plan.voiceIsCurrent { out.append(Check(level: .fail, group: .voice, text: "The script changed since the voice was recorded")) }
+        if track.heardFraction < 0.9 {
+            out.append(Check(level: .warn, group: .voice, text: String(format: "Only %.0f%% of words were heard clearly; captions may drift", track.heardFraction * 100)))
         }
-        let plain = plan.shots.indices.filter { plan.shots[$0].template == nil && (plan.shots[$0].params["overlays"]?.array ?? []).isEmpty }
-        if plan.shots.count > 0 {
-            let share = Double(plain.count) / Double(plan.shots.count)
-            out.append(share < 0.3 ? Check(level: .ok, text: "\(plan.shots.count - plain.count) of \(plan.shots.count) shots have a pop-in")
-                       : Check(level: .warn, text: "\(plain.count) of \(plan.shots.count) shots have no pop-in", shot: plain.first.map { plan.shots[$0].id }))
+        for f in track.fallbacks { out.append(Check(level: .warn, group: .voice, text: f)) }
+        if let first = plan.shots.first, first.template == nil, (first.params["overlays"]?.array ?? []).isEmpty {
+            out.append(Check(level: .warn, group: .hook, text: "Nothing pops up in the first shot", shot: first.id))
         }
-        // Pop-ins that repeat an earlier one word for word.
+        let firstSentence = track.words.prefix { !$0.text.hasSuffix(".") && !$0.text.hasSuffix("?") && !$0.text.hasSuffix("!") }.count + 1
+        if firstSentence > 18 {
+            out.append(Check(level: .warn, group: .hook, text: "The first sentence runs \(firstSentence) words; under 15 lands harder", shot: plan.shots.first?.id))
+        }
         var seen: [String: Int] = [:]
         for (i, shot) in plan.shots.enumerated() {
+            let said = plan.words(of: i).map { $0.text.lowercased().trimmingCharacters(in: .punctuationCharacters) }
             for o in shot.params["overlays"]?.array ?? [] {
-                guard case .object(let d) = o, let text = d["text"]?.string?.lowercased(), text.count > 3 else { continue }
-                if let first = seen[text] {
-                    out.append(Check(level: .warn, text: "Shot \(i + 1) repeats \"\(text)\" from shot \(first + 1)", shot: shot.id))
-                } else { seen[text] = i }
-                // A pop-in pinned to a word that isn't said in its shot appears at the wrong moment.
-                if let w = d["word"]?.string?.lowercased(), !w.isEmpty {
-                    let said = plan.words(of: i).map { $0.text.lowercased().trimmingCharacters(in: .punctuationCharacters) }
-                    if !said.contains(where: { $0 == w || $0.hasPrefix(w) }) {
-                        out.append(Check(level: .warn, text: "Shot \(i + 1): \"\(d["text"]?.string ?? w)\" waits for \"\(w)\", which isn't said there", shot: shot.id))
-                    }
+                guard case .object(let d) = o else { continue }
+                if let text = d["text"]?.string?.lowercased(), text.count > 3 {
+                    if let first = seen[text] {
+                        out.append(Check(level: .warn, group: .repeats, text: "\"\(d["text"]?.string ?? "")\" again (first in shot \(first + 1))", shot: shot.id))
+                    } else { seen[text] = i }
+                }
+                if let w = d["word"]?.string?.lowercased(), !w.isEmpty,
+                   !said.contains(where: { $0 == w || $0.hasPrefix(w) || (w.count > 3 && $0.hasPrefix(w.prefix(4))) }) {
+                    out.append(Check(level: .warn, group: .timing, text: "\"\(d["text"]?.string ?? w)\" waits for a word said elsewhere", shot: shot.id))
                 }
             }
         }
-        // Long silences lose viewers.
-        if let words = plan.voiceTrack?.words {
-            for k in 1..<max(1, words.count) where words[k].start - words[k - 1].end > 1.6 && words[k].paragraph == words[k - 1].paragraph {
-                let gap = words[k].start - words[k - 1].end
-                let shot = plan.shots.lastIndex { $0.firstWord <= k }.map { plan.shots[$0].id }
-                out.append(Check(level: .warn, text: String(format: "%.1f s pause before \"%@\" at %@", gap, words[k].text, clock(words[k].start)), shot: shot))
-            }
+        for k in 1..<max(1, track.words.count) where track.words[k].start - track.words[k - 1].end > 1.6 && track.words[k].paragraph == track.words[k - 1].paragraph {
+            let shot = plan.shots.lastIndex { $0.firstWord <= k }.map { plan.shots[$0].id }
+            out.append(Check(level: .warn, group: .pauses, text: String(format: "%.1f s silence at %@", track.words[k].start - track.words[k - 1].end, clock(track.words[k].start)), shot: shot))
+        }
+        for (i, t) in plan.timings().enumerated() where t.end - t.start > 9 && i < plan.shots.count {
+            out.append(Check(level: .warn, group: .pacing, text: String(format: "Holds %.0f s on one picture", t.end - t.start), shot: plan.shots[i].id))
+        }
+        let plain = plan.shots.filter { $0.template == nil && ($0.params["overlays"]?.array ?? []).isEmpty }
+        if plan.shots.count > 4, Double(plain.count) / Double(plan.shots.count) > 0.3 {
+            out.append(Check(level: .warn, group: .pacing, text: "\(plain.count) shots have nothing popping up", shot: plain.first?.id))
         }
         if project.exportFormats == [.portrait9x16], plan.duration > 60 {
-            out.append(Check(level: .warn, text: String(format: "A Short over a minute (%@) may not count as a Short", clock(plan.duration))))
+            out.append(Check(level: .warn, group: .format, text: "Over a minute: may not count as a Short"))
         }
-        if let first = plan.voiceTrack?.words.prefix(while: { !$0.text.hasSuffix(".") && !$0.text.hasSuffix("?") && !$0.text.hasSuffix("!") }),
-           first.count > 18 {
-            out.append(Check(level: .warn, text: "The first sentence runs \(first.count + 1) words; a hook lands harder under 15", shot: plan.shots.first?.id))
-        }
-        for (i, t) in timings.enumerated() where t.end - t.start > 9 {
-            out.append(Check(level: .warn, text: String(format: "Shot %d holds %.0f s", i + 1, t.end - t.start), shot: plan.shots[i].id))
-        }
-        let minutes = plan.duration / 60
-        out.append(Check(level: .ok, text: String(format: "Length %d:%02d · %d chapters", Int(minutes), Int(plan.duration) % 60, plan.chapters.count)))
         return out
     }
 }

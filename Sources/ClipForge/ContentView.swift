@@ -35,6 +35,10 @@ struct ContentView: View {
     }
 
     private var subtitle: String {
+        if model.project.kind == .faceless {
+            let length = model.project.faceless?.voiceTrack == nil ? "" : " · " + clock(model.project.faceless?.duration ?? 0)
+            return (model.currentLook?.name ?? "Faceless") + length
+        }
         let skill = model.project.kind == .faceless ? "Faceless · \(model.currentLook?.name ?? "")"
             : model.currentSkill?.name ?? (model.project.kind == .talkingHead ? "Talking head" : "Explainer")
         return "\(skill) · \(model.package?.url.deletingLastPathComponent().lastPathComponent ?? "")"
@@ -47,7 +51,9 @@ struct ContentView: View {
             Button { model.showNewVideo = true } label: { Label("New Video", systemImage: "plus.rectangle.on.rectangle") }
                 .help("Start a new video")
         }
-        if model.project.kind != .faceless {
+        if model.project.kind == .faceless {
+            ToolbarItem(placement: .principal) { StagePicker(model: model) }
+        } else {
         ToolbarItem(placement: .principal) {
             Picker("Format", selection: $model.project.aspect) {
                 ForEach(AspectPreset.allCases) { Text($0.shortLabel).tag($0) }
@@ -85,6 +91,7 @@ struct ContentView: View {
             if model.project.kind == .faceless {
                 Button { model.exportFaceless() } label: { Label("Export", systemImage: "square.and.arrow.up") }
                     .help("Export every shape in the background")
+                    .keyboardShortcut("e")
                     .disabled(model.project.faceless?.voiceIsCurrent != true)
             } else if let p = model.exportProgress {
                 HStack(spacing: 8) {

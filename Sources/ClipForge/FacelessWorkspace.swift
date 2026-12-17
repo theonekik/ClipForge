@@ -2,51 +2,70 @@ import AVFoundation
 import ClipForgeCore
 import SwiftUI
 
-/// Workspace for faceless videos: the outline (chapters and shots) on the
-/// left; the stage bar, the player and the timeline in the middle; details on
-/// the right. Everything slow runs in the background (see Activity).
+// Faceless workspace, picture first. The video is the hero; everything else
+// is a picture of the video (chapter thumbnails, a filmstrip) or a short panel
+// for the current step. Text appears only where it is the work: the script,
+// and the line a shot illustrates.
+
 struct FacelessWorkspace: View {
     @Bindable var model: AppModel
 
     var body: some View {
         NavigationSplitView {
-            FacelessOutline(model: model)
-                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 380)
+            ChapterRail(model: model)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 236, max: 300)
         } detail: {
-            VStack(spacing: 0) {
-                StageBar(model: model)
-                Divider()
-                HStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        switch model.stage {
-                        case .script: ScriptStage(model: model)
-                        default:
-                            FilmPlayerArea(model: model)
-                            Divider()
-                            ShotTimeline(model: model).frame(height: 78)
-                        }
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    if model.stage == .script {
+                        ScriptStage(model: model)
+                    } else {
+                        FilmPlayerArea(model: model)
+                        Filmstrip(model: model)
                     }
-                    .frame(maxWidth: .infinity)
-                    Divider()
-                    Group {
-                        switch model.stage {
-                        case .script: ScriptHelp(model: model)
-                        case .voice: SoundPanel(model: model)
-                        case .pictures: ShotInspector(model: model)
-                        case .review: ReviewPanel(model: model)
-                        case .deliver: DeliverPanel(model: model)
-                        }
-                    }
-                    .frame(width: 340)
                 }
+                .frame(maxWidth: .infinity)
+                Divider()
+                Group {
+                    switch model.stage {
+                    case .script: ScriptHelp(model: model)
+                    case .voice: SoundPanel(model: model)
+                    case .pictures: ShotInspector(model: model)
+                    case .review: ReviewPanel(model: model)
+                    case .deliver: DeliverPanel(model: model)
+                    }
+                }
+                .frame(width: 320)
             }
         }
+        .task(id: thumbKey) { refreshThumbs() }
+    }
+
+    private var thumbKey: Int {
+        var h = Hasher()
+        h.combine(model.project.faceless?.shots); h.combine(model.project.faceless?.look)
+        h.combine(model.project.faceless?.voiceTrack?.duration); h.combine(model.previewAspect)
+        return h.finalize()
+    }
+
+    private func refreshThumbs() {
+        guard let plan = model.project.faceless, let look = model.currentLook, let looks = model.looks,
+              let catalog = model.catalog, let package = model.package else { return }
+        model.thumbs.refresh(project: model.project, plan: plan, look: look, looks: looks, templates: catalog,
+                             package: package, aspect: .landscape16x9, first: model.selectedShot)
     }
 }
 
-// MARK: - Stage bar
+/// m:ss, for lengths and chapter times.
+func clock(_ t: Double) -> String {
+    let s = max(0, Int(t.rounded(.down)))
+    return String(format: "%d:%02d", s / 60, s % 60)
+}
 
-struct StageBar: View {
+// MARK: - Steps
+
+/// The five steps as one segmented control in the toolbar, each with its state.
+struct StagePicker: View {
     @Bindable var model: AppModel
 
     enum Status { case done, stale, todo, warn }
@@ -57,47 +76,43 @@ struct StageBar: View {
         case .script: return plan.chapters.isEmpty ? .todo : .done
         case .voice: return plan.voiceTrack == nil ? .todo : plan.voiceIsCurrent ? .done : .stale
         case .pictures: return plan.shots.isEmpty ? .todo : plan.voiceIsCurrent ? .done : .stale
-        case .review: return model.facelessChecks.contains { $0.level != .ok } ? .warn : .done
-        case .deliver:
-            let exports = model.facelessExports
-            return exports.isEmpty ? .todo : exports.count < model.project.exportFormats.count ? .warn : .done
+        case .review: return model.facelessChecks.isEmpty ? .done : .warn
+        case .deliver: return model.facelessExports.isEmpty ? .todo : .done
         }
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(Array(FacelessStage.allCases.enumerated()), id: \.element) { i, s in
-                if i > 0 { Image(systemName: "chevron.compact.right").foregroundStyle(.tertiary) }
+                let on = model.stage == s
                 Button { model.stage = s } label: {
-                    HStack(spacing: 7) {
-                        dot(status(s))
-                        Text(s.label).fontWeight(model.stage == s ? .semibold : .regular)
+                    HStack(spacing: 6) {
+                        mark(status(s))
+                        Text(s.label)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(model.stage == s ? Color.accentColor.opacity(0.14) : .clear, in: Capsule())
+                    .font(.system(size: 12, weight: on ? .semibold : .regular))
+                    .foregroundStyle(on ? Color.primary : Color.secondary)
+                    .padding(.horizontal, 11).frame(height: 24)
+                    .background {
+                        if on { Capsule().fill(Color(nsColor: .controlBackgroundColor)).shadow(color: .black.opacity(0.15), radius: 1, y: 0.5) }
+                    }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
                 .help(help(s))
             }
-            Spacer()
-            if let look = model.currentLook {
-                Text(look.name).font(.callout).foregroundStyle(.secondary)
-            }
-            if let plan = model.project.faceless, plan.voiceTrack != nil {
-                Text(clock(plan.duration)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-            }
         }
-        .padding(.horizontal, 14).padding(.vertical, 7)
+        .padding(2)
+        .background(Capsule().fill(Color.secondary.opacity(0.12)))
     }
 
-    @ViewBuilder func dot(_ s: Status) -> some View {
+    @ViewBuilder func mark(_ s: Status) -> some View {
         switch s {
         case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .stale: Image(systemName: "arrow.triangle.2.circlepath.circle.fill").foregroundStyle(.orange)
-        case .warn: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.yellow)
-        case .todo: Image(systemName: "circle").foregroundStyle(.tertiary)
+        case .stale: Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.orange)
+        case .warn: Circle().fill(.orange).frame(width: 7, height: 7).frame(width: 13)
+        case .todo: Circle().strokeBorder(.tertiary, lineWidth: 1.5).frame(width: 11, height: 11).frame(width: 13)
         }
     }
 
@@ -111,78 +126,81 @@ struct StageBar: View {
     }
 }
 
+// MARK: - Chapters
 
-/// m:ss, for lengths and chapter times.
-func clock(_ t: Double) -> String {
-    let s = max(0, Int(t.rounded(.down)))
-    return String(format: "%d:%02d", s / 60, s % 60)
-}
-
-// MARK: - Outline
-
-struct FacelessOutline: View {
+/// The video's chapters as pictures: the first shot of each, its title and time.
+struct ChapterRail: View {
     @Bindable var model: AppModel
 
     var body: some View {
         let plan = model.project.faceless
         let timings = plan?.timings() ?? []
-        List(selection: Binding(get: { model.selectedShot }, set: { id in
-            guard let id else { return }
-            model.select(shot: id, seek: !(model.playback?.isPlaying ?? false))
-            if model.stage == .script { model.stage = .pictures }
-        })) {
-            if let plan {
-                ForEach(Array(plan.shotsByChapter.enumerated()), id: \.offset) { ci, range in
-                    Section {
-                        // Keyed by shot id: index keys left stale rows after opening another project.
-                        ForEach(range.map { (i: $0, id: plan.shots[$0].id) }, id: \.id) { item in
-                            let i = item.i
-                            ShotRow(index: i, time: i < timings.count ? timings[i].start : 0,
-                                    text: plan.words(of: i).map(\.text).joined(separator: " "),
-                                    shot: plan.shots[i])
-                                .tag(plan.shots[i].id)
-                        }
-                    } header: {
-                        HStack {
-                            Text(ci < plan.chapters.count ? plan.chapters[ci].title : "Chapter \(ci + 1)")
-                            Spacer()
-                            if let first = range.first, first < timings.count {
-                                Text(clock(timings[first].start)).monospacedDigit()
+        let ranges = plan?.shotsByChapter ?? []
+        let current = model.selectedShotIndex.flatMap { i in ranges.firstIndex { $0.contains(i) } }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                if let plan {
+                    ForEach(Array(ranges.enumerated()), id: \.offset) { ci, range in
+                        if let first = range.first, first < plan.shots.count {
+                            Button {
+                                model.select(shot: plan.shots[first].id)
+                                if model.stage == .script { model.stage = .pictures }
+                            } label: {
+                                ChapterRow(number: ci + 1,
+                                           title: ci < plan.chapters.count ? plan.chapters[ci].title : "Chapter \(ci + 1)",
+                                           time: first < timings.count ? timings[first].start : 0,
+                                           image: model.thumbs.images[plan.shots[first].id],
+                                           selected: ci == current)
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
             }
+            .padding(.horizontal, 8).padding(.vertical, 6)
         }
         .overlay {
             if plan?.shots.isEmpty ?? true {
-                ContentUnavailableView("No shots yet", systemImage: "film.stack",
-                                       description: Text("Write or paste the script, then build the voice and shots."))
+                ContentUnavailableView("No chapters yet", systemImage: "film.stack",
+                                       description: Text("Build the voice and shots from the script."))
             }
         }
     }
 }
 
-struct ShotRow: View {
-    let index: Int
+struct ChapterRow: View {
+    let number: Int
+    let title: String
     let time: Double
-    let text: String
-    let shot: Shot
+    let image: NSImage?
+    let selected: Bool
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("\(index + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 26, alignment: .trailing)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(text).lineLimit(2)
-                HStack(spacing: 6) {
-                    Text(clock(time)).monospacedDigit()
-                    if let t = shot.template { Text(t) }
-                    if let f = shot.params["framing"]?.string { Text(f) }
-                    if let n = shot.params["overlays"]?.array?.count, n > 0 { Label("\(n)", systemImage: "sparkles") }
-                }
-                .font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            Thumb(image: image).frame(width: 76, height: 43)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 12, weight: .medium)).lineLimit(2)
+                Text(clock(time)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
             }
+            Spacer(minLength: 0)
         }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.accentColor.opacity(0.18) : .clear))
+        .contentShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// A shot's picture, or a quiet placeholder while it renders.
+struct Thumb: View {
+    let image: NSImage?
+    var body: some View {
+        Rectangle().fill(Color.secondary.opacity(0.15))
+            .overlay {
+                if let image {
+                    Image(nsImage: image).resizable().interpolation(.medium).aspectRatio(contentMode: .fill)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }
 
@@ -194,7 +212,7 @@ struct FilmPlayerArea: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Color(nsColor: .underPageBackgroundColor)
+                Color(white: 0.11)
                 if let playback = model.playback, let plan = model.project.faceless, let look = model.currentLook,
                    let looks = model.looks, let catalog = model.catalog, let package = model.package {
                     let aspect = model.previewAspect
@@ -203,23 +221,54 @@ struct FilmPlayerArea: View {
                                package: package, aspect: aspect, format: format)
                         .aspectRatio(CGFloat(format.width) / CGFloat(format.height), contentMode: .fit)
                         .overlay { if model.showSafeArea { SafeAreaGuide(aspect: aspect) } }
-                        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
-                        .padding(20)
+                        .padding(18)
                 } else {
-                    ContentUnavailableView("Nothing to play yet", systemImage: "play.rectangle",
-                                           description: Text("Build the voice from the script first."))
+                    ContentUnavailableView {
+                        Label("Nothing to play yet", systemImage: "play.rectangle")
+                    } description: {
+                        Text("Write the script, then build the voice and shots.")
+                    } actions: {
+                        Button("Open Script") { model.stage = .script }
+                    }
+                    .environment(\.colorScheme, .dark)
                 }
             }
-            Divider()
-            HStack(spacing: 10) {
-                if let playback = model.playback { Transport(playback: playback, model: model) }
-                Picker("Shape", selection: $model.previewAspect) {
-                    ForEach([AspectPreset.landscape16x9, .portrait9x16], id: \.self) { Text($0.shortLabel).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 110).padding(.trailing, 12)
-                .help("Preview shape")
+            if let playback = model.playback {
+                PlayerBar(playback: playback, model: model)
             }
         }
+    }
+}
+
+/// Play, time, scrubber and shape: one quiet row under the picture.
+struct PlayerBar: View {
+    let playback: Playback
+    @Bindable var model: AppModel
+    @State private var scrub: Double?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { playback.toggle() } label: {
+                Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 14)).frame(width: 24, height: 24)
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(.space, modifiers: [])
+            .help("Play or pause (space)")
+            Text(clock(scrub ?? playback.currentTime)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                .frame(width: 38, alignment: .trailing)
+            Slider(value: Binding(get: { scrub ?? playback.currentTime }, set: { scrub = $0; playback.seek($0) }),
+                   in: 0...max(0.1, playback.duration)) { editing in if !editing { scrub = nil } }
+                .controlSize(.small)
+            Text(clock(playback.duration)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.tertiary)
+            Picker("Shape", selection: $model.previewAspect) {
+                Image(systemName: "rectangle").tag(AspectPreset.landscape16x9).help("Preview 16:9")
+                Image(systemName: "rectangle.portrait").tag(AspectPreset.portrait9x16).help("Preview 9:16")
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            Toggle(isOn: $model.showSafeArea) { Image(systemName: "rectangle.dashed") }
+                .toggleStyle(.button).buttonStyle(.borderless).help("Show the safe area")
+        }
+        .padding(.horizontal, 14).frame(height: 40)
     }
 }
 
@@ -278,6 +327,8 @@ final class FilmPlayerView: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
         layer?.contentsGravity = .resizeAspect
+        layer?.cornerRadius = 6
+        layer?.masksToBounds = true
         addSubview(captions)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -324,62 +375,97 @@ final class FilmPlayerView: NSView {
     }
 }
 
-// MARK: - Timeline
+// MARK: - Filmstrip
 
-struct ShotTimeline: View {
+/// Every shot as its picture, as wide as it plays, grouped by chapter.
+struct Filmstrip: View {
     @Bindable var model: AppModel
-    private let perSecond: CGFloat = 16
+    private let perSecond: CGFloat = 20
+    private let height: CGFloat = 54
+    private let gap: CGFloat = 2
+    private let chapterGap: CGFloat = 10
 
     var body: some View {
         let plan = model.project.faceless
         let timings = plan?.timings() ?? []
-        let chapterStarts = Set((plan?.shotsByChapter ?? []).compactMap(\.first))
+        let ranges = (plan?.shotsByChapter ?? []).map { $0.filter { $0 < timings.count } }
         ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
+            ScrollView(.horizontal, showsIndicators: false) {
                 ZStack(alignment: .topLeading) {
-                    HStack(spacing: 2) {
-                        ForEach(Array(zip(timings.indices, timings)).filter { $0.0 < plan!.shots.count }, id: \.0) { i, t in
-                            let shot = plan!.shots[i]
-                            let selected = shot.id == model.selectedShot
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(i + 1)").font(.caption2.monospacedDigit().bold())
-                                Text(plan!.words(of: i).map(\.text).joined(separator: " "))
-                                    .font(.caption2).lineLimit(2).foregroundStyle(.secondary)
+                    HStack(alignment: .top, spacing: chapterGap) {
+                        if let plan {
+                            ForEach(Array(ranges.enumerated()), id: \.offset) { ci, range in
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(ci < plan.chapters.count ? plan.chapters[ci].title : " ")
+                                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                                        .lineLimit(1).frame(width: max(30, width(range, timings)), alignment: .leading)
+                                    HStack(spacing: gap) {
+                                        ForEach(range, id: \.self) { i in tile(plan.shots[i], index: i, width: tileWidth(timings[i])) }
+                                    }
+                                }
                             }
-                            .padding(5)
-                            .frame(width: max(18, CGFloat(t.end - t.start) * perSecond - 2), height: 52, alignment: .topLeading)
-                            .background(RoundedRectangle(cornerRadius: 5)
-                                .fill(selected ? Color.accentColor.opacity(0.35)
-                                      : (shot.params["overlays"]?.array?.isEmpty == false || shot.template != nil)
-                                        ? Color.secondary.opacity(0.16) : Color.secondary.opacity(0.07)))
-                            .overlay(alignment: .leading) {
-                                if chapterStarts.contains(i) { Rectangle().fill(Color.accentColor).frame(width: 2) }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.select(shot: shot.id) }
-                            .id(shot.id)
                         }
                     }
-                    if let playback = model.playback {
-                        Playhead(playback: playback, perSecond: perSecond)
+                    if let playback = model.playback, !timings.isEmpty {
+                        Playhead(playback: playback, height: height + 4) { t in x(at: t, timings: timings, ranges: ranges) }
+                            .offset(y: 15)
                     }
                 }
-                .padding(.horizontal, 10).padding(.vertical, 12)
+                .padding(.horizontal, 14).padding(.vertical, 8)
             }
             .onChange(of: model.selectedShot) { _, id in
-                if let id { withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) } }
+                if let id { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } }
             }
         }
+        .frame(height: height + 40)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private func tileWidth(_ t: (start: Double, end: Double)) -> CGFloat { max(28, CGFloat(t.end - t.start) * perSecond) }
+    private func width(_ r: [Int], _ timings: [(start: Double, end: Double)]) -> CGFloat {
+        r.reduce(0) { $0 + tileWidth(timings[$1]) } + gap * CGFloat(max(0, r.count - 1))
+    }
+
+    /// Where time `t` sits in the strip (tiles have a minimum width and chapters a gap).
+    private func x(at t: Double, timings: [(start: Double, end: Double)], ranges: [[Int]]) -> CGFloat {
+        var x: CGFloat = 0
+        for (ci, r) in ranges.enumerated() {
+            let w = max(30, width(r, timings))
+            if let last = r.last, t < timings[last].end || ci == ranges.count - 1 {
+                var xi = x
+                for i in r {
+                    let tw = tileWidth(timings[i])
+                    if t < timings[i].end || i == last {
+                        let f = (t - timings[i].start) / max(0.01, timings[i].end - timings[i].start)
+                        return xi + tw * CGFloat(min(1, max(0, f)))
+                    }
+                    xi += tw + gap
+                }
+            }
+            x += w + chapterGap
+        }
+        return x
+    }
+
+    @ViewBuilder private func tile(_ shot: Shot, index: Int, width: CGFloat) -> some View {
+        let selected = shot.id == model.selectedShot
+        Thumb(image: model.thumbs.images[shot.id])
+            .frame(width: width, height: height)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor, lineWidth: selected ? 2.5 : 0))
+            .contentShape(Rectangle())
+            .onTapGesture { model.select(shot: shot.id); if model.stage != .pictures { model.stage = .pictures } }
+            .help(model.project.faceless?.words(of: index).map(\.text).joined(separator: " ") ?? "")
+            .id(shot.id)
     }
 }
 
 private struct Playhead: View {
     let playback: Playback
-    let perSecond: CGFloat
+    let height: CGFloat
+    let x: (Double) -> CGFloat
     var body: some View {
-        Rectangle().fill(Color.red).frame(width: 2, height: 56)
-            .offset(x: CGFloat(playback.currentTime) * perSecond)
+        Capsule().fill(Color.red).frame(width: 2, height: height)
+            .offset(x: x(playback.currentTime) - 1)
             .allowsHitTesting(false)
     }
 }
@@ -397,30 +483,28 @@ struct ScriptStage: View {
     var body: some View {
         VStack(spacing: 0) {
             TextEditor(text: $text)
-                .font(.system(size: 15))
-                .lineSpacing(4)
+                .font(.system(size: 16))
+                .lineSpacing(6)
                 .scrollContentBackground(.hidden)
-                .padding(.horizontal, 28).padding(.vertical, 18)
-                .frame(maxWidth: 820)
+                .padding(.horizontal, 40).padding(.top, 28)
+                .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
             Divider()
             HStack(spacing: 14) {
                 Text("\(words) words · about \(clock(Double(words) / ScriptWriter.wordsPerMinute * 60))")
-                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                Text("Start a chapter with ## Title").font(.callout).foregroundStyle(.tertiary)
+                    .font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                 Spacer()
-                if changed {
-                    Button("Revert") { text = model.facelessScript }
-                }
+                if changed { Button("Revert") { text = model.facelessScript } }
                 Button(model.project.faceless?.voiceTrack == nil ? "Build Voice and Shots" : "Apply Changes") {
                     model.rebuildFaceless(script: text)
                     model.stage = .pictures
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(words == 0 || (!changed && model.project.faceless?.voiceIsCurrent == true))
                 .help("Records the voice again where the words changed, then re-cuts and re-designs the shots")
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            .padding(.horizontal, 16).frame(height: 48)
         }
         .onAppear { if !loaded { text = model.facelessScript; loaded = true } }
         .onChange(of: model.project.faceless?.chapters) { _, _ in if !changed || text.isEmpty { text = model.facelessScript } }
@@ -430,24 +514,37 @@ struct ScriptStage: View {
 struct ScriptHelp: View {
     @Bindable var model: AppModel
     var body: some View {
-        Form {
-            Section("What works") {
-                Label("Open with the most surprising fact or a sharp question.", systemImage: "bolt")
-                Label("Short sentences. One idea per paragraph.", systemImage: "text.alignleft")
-                Label("Say exact numbers; they pop up on screen.", systemImage: "number")
-                Label("Use ## to start a chapter. Chapters become YouTube chapters and Shorts candidates.", systemImage: "list.bullet.indent")
-            }
-            if let look = model.currentLook, !look.rules.isEmpty {
-                Section("\(look.name) draws best when") {
-                    ForEach(look.rules, id: \.self) { Text($0).font(.callout) }
-                }
-            }
+        VStack(alignment: .leading, spacing: 16) {
+            PanelTitle("What works")
+            Tip(icon: "bolt.fill", text: "Open with the most surprising fact or a sharp question.")
+            Tip(icon: "text.alignleft", text: "Short sentences, one idea per paragraph.")
+            Tip(icon: "number", text: "Say exact numbers. They count up on screen.")
+            Tip(icon: "list.bullet.indent", text: "Start a chapter with ## Title. Chapters become YouTube chapters and Shorts.")
+            Spacer()
         }
-        .formStyle(.grouped)
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-// MARK: - Sound (voice stage)
+struct PanelTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.system(size: 13, weight: .semibold)) }
+}
+
+struct Tip: View {
+    let icon: String
+    let text: String
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon).foregroundStyle(Color.accentColor).frame(width: 16)
+            Text(text).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+// MARK: - Sound (voice step)
 
 struct SoundPanel: View {
     @Bindable var model: AppModel
@@ -466,9 +563,6 @@ struct SoundPanel: View {
         Form {
             Section("Voice") {
                 VoiceMenu(model: model)
-                if let track = model.project.faceless?.voiceTrack {
-                    LabeledContent("Recorded", value: String(format: "%@ · %.0f%% of words timed", clock(track.duration), track.heardFraction * 100))
-                }
                 if model.project.faceless?.voiceIsCurrent == false || model.project.faceless?.voiceTrack?.voice != model.project.voice {
                     Button("Record Voice Again") { model.rebuildFaceless() }
                 }
@@ -478,8 +572,8 @@ struct SoundPanel: View {
                     ForEach(CaptionSettings.Style.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
             }
-            Section("Music and sound") {
-                Picker("Music", selection: music) {
+            Section("Music") {
+                Picker("Mood", selection: music) {
                     Text("None").tag("none")
                     ForEach(MusicBed.Mood.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0.rawValue) }
                     if music.wrappedValue == "file" { Text("A music file").tag("file") }
@@ -487,12 +581,11 @@ struct SoundPanel: View {
                 if model.project.faceless?.sound.music != nil {
                     Slider(value: Binding(get: { model.project.faceless?.sound.musicLevel ?? -18 },
                                           set: { model.project.faceless?.sound.musicLevel = $0 }), in: -30 ... -8) {
-                        Text("Music level")
-                    } minimumValueLabel: { Text("Low") } maximumValueLabel: { Text("High") }
+                        Text("Level")
+                    }
                 }
-                Toggle("Sound effects on cuts and pop-ins", isOn: Binding(get: { model.project.faceless?.sound.effects ?? true },
-                                                                          set: { model.project.faceless?.sound.effects = $0 }))
-                LabeledContent("Loudness", value: "−14 LUFS, peaks under −2 dB")
+                Toggle("Sound effects", isOn: Binding(get: { model.project.faceless?.sound.effects ?? true },
+                                                      set: { model.project.faceless?.sound.effects = $0 }))
             }
         }
         .formStyle(.grouped)
@@ -503,50 +596,233 @@ struct SoundPanel: View {
 
 struct ShotInspector: View {
     @Bindable var model: AppModel
+    @State private var showAll = false
 
     var body: some View {
         if let i = model.selectedShotIndex, let plan = model.project.faceless {
             let shot = plan.shots[i]
             let t = plan.timings()
-            Form {
-                Section {
-                    Text(plan.words(of: i).map(\.text).joined(separator: " ")).font(.callout)
-                } header: {
-                    HStack {
-                        Text("Shot \(i + 1)")
+            let fields = model.currentLook?.shotFields ?? [:]
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Shot \(i + 1)").font(.system(size: 15, weight: .semibold))
                         Spacer()
-                        if i < t.count { Text(String(format: "%@ · %.1f s", clock(t[i].start), t[i].end - t[i].start)).monospacedDigit() }
-                    }
-                }
-                if let fields = model.currentLook?.shotFields, shot.template == nil {
-                    Section("Picture") {
-                        ForEach(fields.keys.sorted().filter { $0 != "text" }, id: \.self) { key in
-                            ShotFieldEditor(key: key, help: fields[key] ?? "", value: model.shotParamBinding(shot.id, key))
+                        if i < t.count {
+                            Text("\(clock(t[i].start)) · \(String(format: "%.1f s", t[i].end - t[i].start))")
+                                .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
-                } else {
-                    Section("Template \(shot.template ?? "")") {
-                        ForEach(shot.params.keys.sorted(), id: \.self) { key in
-                            ShotFieldEditor(key: key, help: "", value: model.shotParamBinding(shot.id, key))
+                    Text("“" + plan.words(of: i).map(\.text).joined(separator: " ") + "”")
+                        .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(5)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if shot.template == nil {
+                        ForEach(choiceFields(fields), id: \.key) { f in
+                            ChoiceRow(title: f.key, options: f.options, value: model.shotParamBinding(shot.id, f.key))
                         }
+                        if case .array(let cast)? = shot.params["cast"], !cast.isEmpty {
+                            FieldBlock(title: "Cast") { CastChips(cast: cast) }
+                        }
+                        FieldBlock(title: "Pop-ins") { PopInList(value: model.shotParamBinding(shot.id, "overlays")) }
                     }
+
+                    DisclosureGroup("All fields", isExpanded: $showAll) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            let keys = (shot.template == nil ? Array(fields.keys) : Array(shot.params.keys)).filter { $0 != "text" }.sorted()
+                            ForEach(keys, id: \.self) { key in
+                                ShotFieldEditor(key: key, help: fields[key] ?? "", value: model.shotParamBinding(shot.id, key))
+                            }
+                        }
+                        .padding(.top, 8)
+                    }
+                    .font(.system(size: 12))
+
+                    HStack {
+                        Button("Redesign Shot") { model.redesign([shot.id]) }
+                        Button("Redesign All") { model.redesign() }
+                    }
+                    .help("Asks \(model.settings.model(for: .planning)?.name ?? "the planning model") to draw it again")
                 }
-                Section {
-                    Button("Redesign This Shot") { model.redesign([shot.id]) }
-                    Button("Redesign All Shots") { model.redesign() }
-                } footer: {
-                    Text("Asks \(model.settings.model(for: .planning)?.name ?? "the planning model") to draw it again. Your other edits stay.")
-                }
+                .padding(18)
             }
-            .formStyle(.grouped)
         } else {
-            ContentUnavailableView("Select a shot", systemImage: "rectangle.on.rectangle",
-                                   description: Text("Pick a shot in the outline or the timeline to change what it shows."))
+            ContentUnavailableView("Pick a shot", systemImage: "photo.on.rectangle",
+                                   description: Text("Click a picture in the filmstrip."))
+        }
+    }
+
+    struct Choice { let key: String; let options: [String] }
+
+    /// Fields whose description lists their values become pickers.
+    func choiceFields(_ fields: [String: String]) -> [Choice] {
+        var out: [Choice] = []
+        for (k, help) in fields where k != "cast" && k != "overlays" && k != "text" {
+            if k == "framing" { out.append(Choice(key: k, options: ["wide", "medium", "close"])); continue }
+            guard let r = help.range(of: "one of:") ?? help.range(of: "one of ") else { continue }
+            let list = help[r.upperBound...].split(whereSeparator: { "(.;".contains($0) }).first.map(String.init) ?? ""
+            let opts = list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces.union(.init(charactersIn: "\"'|"))) }
+                .filter { !$0.isEmpty && $0.count < 18 && !$0.contains(" ") }
+            if opts.count >= 2 { out.append(Choice(key: k, options: opts)) }
+        }
+        return out.sorted { $0.key < $1.key }
+    }
+}
+
+struct FieldBlock<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.capitalized).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            content
         }
     }
 }
 
-/// One shot field: a text field for words, a picker for framing, JSON for the rest.
+/// A field with a few allowed values: segmented when short, a menu otherwise.
+struct ChoiceRow: View {
+    let title: String
+    let options: [String]
+    @Binding var value: JSONValue?
+
+    var body: some View {
+        FieldBlock(title: title) {
+            let sel = Binding<String>(get: { value?.string ?? "auto" }, set: { value = $0 == "auto" ? nil : .string($0) })
+            if options.count <= 3 {
+                Picker(title, selection: sel) {
+                    Text("Auto").tag("auto")
+                    ForEach(options, id: \.self) { Text($0.capitalized).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            } else {
+                Picker(title, selection: sel) {
+                    Text("Auto").tag("auto")
+                    ForEach(options, id: \.self) { Text($0.capitalized).tag($0) }
+                }
+                .labelsHidden().fixedSize()
+            }
+        }
+    }
+}
+
+struct CastChips: View {
+    let cast: [JSONValue]
+    var body: some View {
+        FlowRow(spacing: 6) {
+            ForEach(Array(cast.enumerated()), id: \.offset) { _, m in
+                if case .object(let o) = m {
+                    HStack(spacing: 5) {
+                        Image(systemName: "person.fill").foregroundStyle(Color.accentColor)
+                        Text((o["who"]?.string ?? o["role"]?.string ?? "someone").capitalized).lineLimit(1)
+                        if let pose = o["pose"]?.string { Text(pose).foregroundStyle(.secondary) }
+                    }
+                    .font(.system(size: 11))
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Capsule().fill(Color.secondary.opacity(0.12)))
+                }
+            }
+        }
+    }
+}
+
+/// Lays children out in rows, wrapping when a row is full.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? 300
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > w { x = 0; y += row + spacing; row = 0 }
+            x += size.width + spacing; row = max(row, size.height)
+        }
+        return CGSize(width: w, height: y + row)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX { x = bounds.minX; y += row + spacing; row = 0 }
+            s.place(at: CGPoint(x: x, y: y), proposal: .unspecified)
+            x += size.width + spacing; row = max(row, size.height)
+        }
+    }
+}
+
+/// Pop-ins as editable rows: an icon for the kind, the words, and the word it pops on.
+struct PopInList: View {
+    @Binding var value: JSONValue?
+
+    static func icon(_ kind: String) -> String {
+        switch kind {
+        case "tag", "label": "tag"
+        case "stamp": "seal"
+        case "bubble", "speech": "bubble.left"
+        case "think": "cloud"
+        case "bigword", "title": "textformat.size"
+        case "counter", "number": "number"
+        case "icon": "star"
+        case "list": "list.bullet"
+        default: "sparkles"
+        }
+    }
+
+    var body: some View {
+        let items = value?.array ?? []
+        VStack(spacing: 6) {
+            if items.isEmpty {
+                Text("None").font(.system(size: 12)).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                if case .object(let d) = item {
+                    HStack(spacing: 8) {
+                        Image(systemName: Self.icon(d["kind"]?.string ?? "")).frame(width: 18).foregroundStyle(Color.accentColor)
+                            .help(d["kind"]?.string ?? "")
+                        TextField("", text: Binding(get: { Self.label(d) }, set: { new in update(i) { Self.setLabel(&$0, new) } }))
+                            .textFieldStyle(.plain).font(.system(size: 12))
+                        if let w = d["word"]?.string {
+                            Text(w).font(.system(size: 10)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(Color.secondary.opacity(0.12)))
+                                .help("Pops in on this word")
+                        }
+                        Button { remove(i) } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.borderless).foregroundStyle(.tertiary).help("Remove")
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+                }
+            }
+        }
+    }
+
+    static func label(_ d: [String: JSONValue]) -> String {
+        if let t = d["text"]?.string { return t }
+        if let v = d["value"] {
+            if let s = v.string { return s }
+            if case .number(let n) = v { return String(format: "%g", n) }
+        }
+        return d["icon"]?.string ?? ""
+    }
+
+    static func setLabel(_ o: inout [String: JSONValue], _ new: String) {
+        if o["text"] != nil || (o["value"] == nil && o["icon"] == nil) { o["text"] = .string(new) }
+        else if o["value"] != nil { o["value"] = Double(new).map(JSONValue.number) ?? .string(new) }
+        else { o["icon"] = .string(new) }
+    }
+
+    private func update(_ i: Int, _ change: (inout [String: JSONValue]) -> Void) {
+        guard var items = value?.array, i < items.count, case .object(var o) = items[i] else { return }
+        change(&o); items[i] = .object(o); value = .array(items)
+    }
+
+    private func remove(_ i: Int) {
+        guard var items = value?.array, i < items.count else { return }
+        items.remove(at: i); value = .array(items)
+    }
+}
+
+/// One shot field for "All fields": a toggle, a text field or JSON.
 struct ShotFieldEditor: View {
     let key: String
     let help: String
@@ -555,25 +831,22 @@ struct ShotFieldEditor: View {
     @State private var bad = false
 
     var body: some View {
-        if key == "framing" {
-            Picker("Framing", selection: Binding(get: { value?.string ?? "auto" },
-                                                 set: { value = $0 == "auto" ? nil : .string($0) })) {
-                ForEach(["auto", "wide", "medium", "close"], id: \.self) { Text($0.capitalized).tag($0) }
-            }
-            .help(help)
-        } else if case .bool(let b)? = value {
+        if case .bool(let b)? = value {
             Toggle(key.capitalized, isOn: Binding(get: { b }, set: { value = .bool($0) })).help(help)
         } else if value == nil || value?.string != nil {
-            TextField(key.capitalized, text: Binding(get: { value?.string ?? "" },
-                                                     set: { value = $0.isEmpty ? nil : .string($0) }),
-                      prompt: Text(help.prefix(60)), axis: .vertical)
-                .help(help)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(key.capitalized).font(.system(size: 11)).foregroundStyle(.secondary)
+                TextField("", text: Binding(get: { value?.string ?? "" }, set: { value = $0.isEmpty ? nil : .string($0) }),
+                          prompt: Text("Auto"), axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+            }
+            .help(help)
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(key.capitalized).font(.callout)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(key.capitalized).font(.system(size: 11)).foregroundStyle(.secondary)
                 TextEditor(text: $draft)
                     .font(.system(size: 11, design: .monospaced))
-                    .frame(minHeight: 70, maxHeight: 180)
+                    .frame(minHeight: 60, maxHeight: 160)
                     .overlay(RoundedRectangle(cornerRadius: 4).stroke(bad ? Color.red : Color.secondary.opacity(0.25)))
                     .onChange(of: draft) { _, d in
                         guard let data = d.data(using: .utf8), let v = try? JSONDecoder().decode(JSONValue.self, from: data) else {
@@ -582,8 +855,8 @@ struct ShotFieldEditor: View {
                         bad = false
                         if v != value { value = v }
                     }
-                if !help.isEmpty { Text(help).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
             }
+            .help(help)
             .onAppear { draft = pretty(value) }
             .onChange(of: value) { _, v in if !bad, pretty(v) != draft { draft = pretty(v) } }
         }
@@ -600,25 +873,90 @@ struct ShotFieldEditor: View {
 
 struct ReviewPanel: View {
     @Bindable var model: AppModel
+
     var body: some View {
-        List {
-            Section("Checks") {
-                ForEach(model.facelessChecks) { c in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: c.level == .ok ? "checkmark.circle.fill" : c.level == .warn ? "exclamationmark.triangle.fill" : "xmark.octagon.fill")
-                            .foregroundStyle(c.level == .ok ? .green : c.level == .warn ? .orange : .red)
-                        Text(c.text)
-                        Spacer()
-                        if let id = c.shot {
-                            Button("Show") { model.select(shot: id); model.stage = .pictures }.buttonStyle(.link)
-                        }
+        let checks = model.facelessChecks
+        let stats = model.reviewStats
+        let groups = AppModel.Check.Group.allCases.compactMap { g -> (AppModel.Check.Group, [AppModel.Check])? in
+            let c = checks.filter { $0.group == g }
+            return c.isEmpty ? nil : (g, c)
+        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 12) {
+                    Image(systemName: checks.isEmpty ? "checkmark.seal.fill" : "exclamationmark.circle.fill")
+                        .font(.system(size: 26)).foregroundStyle(checks.isEmpty ? .green : .orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(checks.isEmpty ? "Ready to export" : "\(groups.count) thing\(groups.count == 1 ? "" : "s") to look at")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(checks.isEmpty ? "Play it once in each shape first." : "None of these stop an export.")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                 }
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    GridRow {
+                        Metric(value: clock(stats.length), label: "Length")
+                        Metric(value: "\(stats.shots)", label: "Shots")
+                    }
+                    GridRow {
+                        Metric(value: String(format: "%.0f%%", stats.popinShare * 100), label: "With pop-ins")
+                        Metric(value: String(format: "%.0f%%", stats.heard * 100), label: "Words timed")
+                    }
+                }
+                ForEach(groups, id: \.0) { g, items in IssueGroup(group: g, items: items, model: model) }
             }
-            Section {
-                Text("Play it through once in each shape before you export. Click a shot in the timeline to jump to it.")
-                    .font(.callout).foregroundStyle(.secondary)
+            .padding(18)
+        }
+    }
+}
+
+struct Metric: View {
+    let value: String
+    let label: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.system(size: 17, weight: .semibold).monospacedDigit())
+            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+}
+
+struct IssueGroup: View {
+    let group: AppModel.Check.Group
+    let items: [AppModel.Check]
+    @Bindable var model: AppModel
+    @State private var open = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $open) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(items.prefix(30)) { c in
+                    Button { if let id = c.shot { model.select(shot: id) } } label: {
+                        HStack(spacing: 8) {
+                            if let id = c.shot { Thumb(image: model.thumbs.images[id]).frame(width: 44, height: 25) }
+                            Text(c.text).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if items.count > 30 { Text("and \(items.count - 30) more").font(.system(size: 11)).foregroundStyle(.tertiary) }
             }
+            .padding(.top, 6)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: group.icon).foregroundStyle(.orange).frame(width: 18)
+                Text(group.rawValue).font(.system(size: 13, weight: .medium))
+                Spacer()
+                Text("\(items.count)").font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .padding(.horizontal, 7).padding(.vertical, 2).background(Capsule().fill(Color.orange.opacity(0.18)))
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } }
         }
     }
 }
@@ -627,73 +965,63 @@ struct ReviewPanel: View {
 
 struct DeliverPanel: View {
     @Bindable var model: AppModel
+    @State private var showChapters = false
 
     var body: some View {
-        Form {
-            Section("Shapes") {
-                ForEach([AspectPreset.landscape16x9, .portrait9x16, .square1x1, .portrait4x5], id: \.self) { a in
-                    Toggle(a.label, isOn: Binding(
-                        get: { model.project.exportFormats.contains(a) },
-                        set: { on in
+        let exports = model.facelessExports
+        let poster = model.project.faceless?.shots.first.flatMap { model.thumbs.images[$0.id] }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 10) {
+                    ForEach([AspectPreset.landscape16x9, .portrait9x16], id: \.self) { a in
+                        FormatCard(aspect: a, on: model.project.exportFormats.contains(a),
+                                   exported: exports.first { $0.aspect == a }?.date, image: poster) {
                             var f = model.project.exportFormats
-                            if on { if !f.contains(a) { f.append(a) } } else { f.removeAll { $0 == a } }
-                            if !f.isEmpty { model.project.formats = f }
-                        }))
-                }
-            }
-            Section {
-                Button("Export \(model.project.exportFormats.map(\.shortLabel).joined(separator: " and "))") { model.exportFaceless() }
-                    .keyboardShortcut("e")
-                    .disabled(model.project.faceless?.voiceIsCurrent != true)
-            } footer: {
-                Text("Exports run in the background; follow them in Activity. Unchanged chapters are reused, so a small fix re-exports fast.")
-            }
-            let exports = model.facelessExports
-            if !exports.isEmpty {
-                Section("Exported") {
-                    ForEach(exports, id: \.url) { e in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(e.aspect.label)
-                                Text(e.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Play") { NSWorkspace.shared.open(e.url) }
-                            Button("Show") { NSWorkspace.shared.activateFileViewerSelecting([e.url]) }
+                            if f.contains(a) { if f.count > 1 { f.removeAll { $0 == a } } } else { f.append(a) }
+                            model.project.formats = f
                         }
                     }
                 }
-            }
-            let moments = model.shortMoments
-            if !moments.isEmpty {
-                Section {
-                    ForEach(moments) { m in
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(m.text.prefix(90) + (m.text.count > 90 ? "…" : "")).font(.callout).lineLimit(2)
-                                Text("\(clock(m.start))–\(clock(m.end)) · \(Int(m.duration)) s").font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Preview") { model.playback?.seek(m.start); model.stage = .review }
-                            Button("Make") { model.makeShort(m) }
+                Button { model.exportFaceless() } label: {
+                    Text("Export \(model.project.exportFormats.map(\.shortLabel).joined(separator: " + "))").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(model.project.faceless?.voiceIsCurrent != true)
+                if !exports.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(exports, id: \.url) { e in
+                            Button { NSWorkspace.shared.open(e.url) } label: { Label(e.aspect.shortLabel, systemImage: "play.fill") }
                         }
+                        Spacer()
+                        Button { NSWorkspace.shared.activateFileViewerSelecting(exports.map(\.url)) } label: { Image(systemName: "folder") }
+                            .help("Show in Finder")
                     }
-                } header: { Text("Make Shorts") } footer: {
-                    Text("Each Short reuses this voice, is cut again at a Short's pace, and exports as 9:16. It appears in the Library.")
+                    .controlSize(.small)
+                }
+
+                let moments = model.shortMoments
+                if !moments.isEmpty {
+                    Divider()
+                    PanelTitle("Shorts from this video")
+                    ForEach(moments) { m in ShortCard(moment: m, model: model) }
+                }
+
+                if let plan = model.project.faceless, plan.chapters.count > 1 {
+                    Divider()
+                    DisclosureGroup("YouTube chapters", isExpanded: $showChapters) {
+                        let text = chapterList(plan)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(text).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                            Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
+                                .controlSize(.small)
+                        }
+                        .padding(.top, 6)
+                    }
+                    .font(.system(size: 13, weight: .medium))
                 }
             }
-            if let plan = model.project.faceless, plan.chapters.count > 1 {
-                Section("YouTube chapters") {
-                    let text = chapterList(plan)
-                    Text(text).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
-                    Button("Copy Chapters") {
-                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
-                    }
-                }
-            }
+            .padding(18)
         }
-        .formStyle(.grouped)
     }
 
     func chapterList(_ plan: FacelessPlan) -> String {
@@ -702,5 +1030,58 @@ struct DeliverPanel: View {
             guard let f = r.first, f < t.count, ci < plan.chapters.count else { return nil }
             return "\(clock(ci == 0 ? 0 : t[f].start)) \(plan.chapters[ci].title)"
         }.joined(separator: "\n")
+    }
+}
+
+struct FormatCard: View {
+    let aspect: AspectPreset
+    let on: Bool
+    let exported: Date?
+    let image: NSImage?
+    let toggle: () -> Void
+
+    var body: some View {
+        let portrait = aspect == .portrait9x16
+        Button(action: toggle) {
+            VStack(spacing: 6) {
+                Thumb(image: image).frame(width: portrait ? 38 : 96, height: portrait ? 68 : 54)
+                    .frame(height: 70)
+                    .saturation(on ? 1 : 0).opacity(on ? 1 : 0.45)
+                Text(portrait ? "Shorts 9:16" : "YouTube 16:9").font(.system(size: 12, weight: .medium))
+                Text(exported.map { "Exported " + $0.formatted(.relative(presentation: .named)) } ?? (on ? "Will export" : "Off"))
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(on ? Color.accentColor : .clear, lineWidth: 2))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct ShortCard: View {
+    let moment: ShortsMaker.Moment
+    @Bindable var model: AppModel
+
+    var body: some View {
+        let shot = shotAt(moment.start)
+        HStack(spacing: 10) {
+            Thumb(image: shot.flatMap { model.thumbs.images[$0] }).frame(width: 36, height: 64)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(moment.title).font(.system(size: 12, weight: .medium)).lineLimit(2)
+                Text("\(clock(moment.start)) · \(Int(moment.duration)) s").font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button("Make") { model.makeShort(moment) }.controlSize(.small)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if let s = shot { model.select(shot: s) } else { model.playback?.seek(moment.start) } }
+        .help(moment.text)
+    }
+
+    private func shotAt(_ t: Double) -> Shot.ID? {
+        guard let plan = model.project.faceless else { return nil }
+        return plan.timings().lastIndex { $0.start <= t + 0.05 }.map { plan.shots[$0].id }
     }
 }

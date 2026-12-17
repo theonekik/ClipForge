@@ -33,7 +33,7 @@ final class AppModel {
     var exportProgress: ExportPipeline.Progress?
     var lastExport: URL?
     var errorMessage: String?
-    var showSafeArea = true
+    var showSafeArea = false
     /// Bumped to restart the preview from the beginning.
     var previewRevision = 0
 
@@ -45,6 +45,7 @@ final class AppModel {
     var stage: FacelessStage = .pictures
     /// Background work: building, designing, exporting. Shown in Activity.
     let activity = Activity()
+    let thumbs = ShotThumbnails()
 
     private var saveTask: Task<Void, Never>?
     private var exportTask: Task<Void, Never>?
