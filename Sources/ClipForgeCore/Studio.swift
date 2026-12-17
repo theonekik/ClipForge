@@ -218,6 +218,37 @@ public enum Studio {
         return Result(lookID: id, folder: dir, stills: [], problems: problems)
     }
 
+    /// Asks Claude Code to improve a look it made, from notes (what a person saw
+    /// in a real video) plus whatever the check finds, then checks it again.
+    public static func improve(id: String, notes: [String], model: String? = nil,
+                               status: @escaping @Sendable (String) async -> Void = { _ in }) async throws -> Result {
+        guard let claude = claudePath else { throw StudioError.noClaude }
+        let dir = LookCatalog.userRoot.appendingPathComponent(id)
+        let before = try await check(folder: dir, id: id).problems
+        let all = notes + before
+        await status("Claude Code is improving the look")
+        let prompt = "This folder holds a ClipForge look you built (BRIEF.md has the contract and the quality bar). "
+            + "Here is what to improve, from watching a real video made with it and from ClipForge's check:\n- "
+            + all.joined(separator: "\n- ")
+            + "\nKeep what works; change what these points name. Finish with a one-paragraph summary of what you changed."
+        var args = ["-p", prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
+                    "--allowedTools", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "LS",
+                    "Bash(ls:*)", "Bash(cp:*)", "Bash(mkdir:*)", "Bash(node:*)", "Bash(cat:*)", "Bash(head:*)",
+                    "--add-dir", sources.path]
+        if let model { args += ["--model", model] }
+        let out = try await run(claude, args, cwd: dir) { line in if let s = streamStatus(line) { await status(s) } }
+        let n = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix("studio-log-") }.count + 1
+        try? out.text.write(to: dir.appendingPathComponent("studio-log-\(n).jsonl"), atomically: true, encoding: .utf8)
+        if out.status != 0 { throw StudioError.failed("Claude Code stopped (exit \(out.status)). Log: \(dir.path)") }
+        await status("Checking the look in both shapes")
+        let c = try await check(folder: dir, id: id)
+        if let still = c.stills.first(where: { $0.lastPathComponent == "16x9-1.png" }) {
+            let poster = dir.appendingPathComponent("poster.png")
+            try? FileManager.default.removeItem(at: poster); try? FileManager.default.copyItem(at: still, to: poster)
+        }
+        return Result(lookID: id, folder: dir, stills: c.stills, problems: c.problems)
+    }
+
     /// Renders the look with its sample params in both shapes and lists what's wrong.
     @MainActor
     public static func check(folder: URL, id: String) async throws -> (stills: [URL], problems: [String]) {
@@ -249,6 +280,9 @@ public enum Studio {
             for (k, t) in [0.8, duration * 0.25, duration * 0.5, duration * 0.8].enumerated() {
                 guard let image = try? await r.frame(at: t) else { problems.append("\(name): render(\(t)) failed"); continue }
                 if Self.isFlat(image) { blank += 1 }
+                if k > 0, Self.inkShare(image) < 0.04 {
+                    problems.append("\(name) at \(String(format: "%.1f", t)) s: the frame is almost empty (under 4% drawn); the shot's subject should fill about half the frame")
+                }
                 let url = checkDir.appendingPathComponent("\(name)-\(k).png")
                 Self.writePNG(image, to: url); stills.append(url)
                 for box in (try? await r.texts(at: t)) ?? [] {
@@ -278,6 +312,27 @@ public enum Studio {
         }
         let n = Double(w * h), mean = sum / n
         return sq / n - mean * mean < 20
+    }
+
+    /// The share of the frame that differs clearly from its background colour.
+    static func inkShare(_ image: CGImage) -> Double {
+        let w = 64, h = 36
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 1 }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var counts: [Int: Int] = [:]
+        for i in stride(from: 0, to: px.count, by: 4) {
+            counts[(Int(px[i]) >> 4) << 8 | (Int(px[i + 1]) >> 4) << 4 | Int(px[i + 2]) >> 4, default: 0] += 1
+        }
+        guard let bg = counts.max(by: { $0.value < $1.value })?.key else { return 1 }
+        let br = Double((bg >> 8) & 15) * 16 + 8, bgc = Double((bg >> 4) & 15) * 16 + 8, bb = Double(bg & 15) * 16 + 8
+        var ink = 0
+        for i in stride(from: 0, to: px.count, by: 4) {
+            let d = abs(Double(px[i]) - br) + abs(Double(px[i + 1]) - bgc) + abs(Double(px[i + 2]) - bb)
+            if d > 60 { ink += 1 }
+        }
+        return Double(ink) / Double(w * h)
     }
 
     static func writePNG(_ image: CGImage, to url: URL) {
@@ -354,6 +409,15 @@ public enum Studio {
         with pop-ins (labels, numbers, speech bubbles, icons) that appear **on the word** they belong to (use `words`). \
         Vary staging and framing between shots, move the camera gently, change scene every few shots, and make the first \
         shot a hook. Recurring characters keep their identity (design a small cast the planner can name).
+
+        Quality bar (ClipForge's check measures these):
+        - **The frame is never mostly empty.** By 0.4 s into a shot its main subject fills roughly half the frame; \
+        nothing waits on a blank background. Draw-on and build-up animations finish within the first second.
+        - **Big and centred.** The subject sits in the middle 70% of the frame; the camera may drift, but never so far \
+        that the subject leaves the centre or the frame crops it.
+        - **One focus at a time.** At most one tool, hand or cursor on screen at once; no leftovers from the previous \
+        shot (clear or transition between shots).
+        - **Readable on a phone.** Labels at least 4% of the frame height in 16:9 and 3% in 9:16.
 
         ## look.json
 

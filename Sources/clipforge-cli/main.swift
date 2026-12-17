@@ -82,6 +82,17 @@ if args.first == "studio-styles" {
     print("\(Studio.styles().count) styles\(Studio.isSetUp ? "" : " (run studio-setup first)")")
     exit(0)
 }
+if args.first == "studio-improve" {
+    // studio-improve <look id> "note" "note" …
+    guard args.count >= 2 else { print("usage: studio-improve <look id> [notes…]"); exit(2) }
+    Spike.run {
+        let t0 = Date()
+        let r = try await Studio.improve(id: args[1], notes: Array(args.dropFirst(2))) { print("  \($0)") }
+        print(String(format: "improved %@ in %.0f s", r.lookID, Date().timeIntervalSince(t0)))
+        for p in r.problems { print("  problem: \(p)") }
+    }
+    exit(0)
+}
 if args.first == "studio-setup" {
     Spike.run { try await Studio.setUp { print($0) }; print("ready: \(Studio.styles().count) styles") }
     exit(0)
