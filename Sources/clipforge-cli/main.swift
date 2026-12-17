@@ -94,6 +94,11 @@ Spike.run {
         // Plans graphics for an imported video with any model; prints them
         // without saving unless --save is given.
         var project = try package.load()
+        if let f = project.footage, f.face == nil {
+            project.footage?.face = await FaceLocator.locate(package.media.appendingPathComponent(f.file))
+            print("face: \(project.footage?.face.map { "\($0)" } ?? "not found")")
+            try package.save(project)
+        }
         let requested = option("--model")?.split(separator: "@", maxSplits: 1).map(String.init)
         var chosen = requested.flatMap { settings.model($0[0]) } ?? settings.model(for: .planning)
         if let requested, requested.count == 2 { chosen?.model = requested[1] }
@@ -104,6 +109,11 @@ Spike.run {
                      suggestion.beats.count, Date().timeIntervalSince(t0), suggestion.note.map { " — \($0)" } ?? ""))
         for b in suggestion.beats { print(String(format: "  %5.1f–%5.1f  %-11@ %@", b.start, b.end, b.kind.label, b.headline)) }
         if args.contains("--save") { project.beats = suggestion.beats; try package.save(project) }
+
+    case "th-params":
+        // The overlay template's parameters, for debugging it in a browser.
+        let data = try JSONSerialization.data(withJSONObject: TalkingHead.overlayParams(try package.load()).mapValues(\.foundation))
+        print(String(decoding: data, as: UTF8.self))
 
     case "th-still":
         let project = try package.load()

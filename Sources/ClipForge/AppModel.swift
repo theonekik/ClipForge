@@ -91,6 +91,14 @@ final class AppModel {
         lastExport = nil
         if let footage = project.footage {
             playback = Playback(url: pkg.media.appendingPathComponent(footage.file), duration: footage.duration)
+            if footage.face == nil {
+                // Projects from before face detection: find the face once, in the background.
+                let url = pkg.media.appendingPathComponent(footage.file)
+                Task { [weak self] in
+                    guard let face = await FaceLocator.locate(url), let self, self.package?.url == pkg.url else { return }
+                    self.project.footage?.face = face
+                }
+            }
         } else {
             playback = nil
         }
@@ -211,8 +219,9 @@ final class AppModel {
         case .checklist: Beat.checklistParams(title: "", items: [("First step", t + 0.3), ("Second step", t + 2), ("Third step", t + 3.7)])
         case .keyword: ["text": .string("Key idea"), "emoji": .string("")]
         case .zoom: ["scale": .number(1.15)]
+        case .cover: ["layout": .string("statement"), "highlight": .array([])]
         }
-        let wanted = kind == .checklist ? 6.5 : kind == .zoom ? 2 : 3.5
+        let wanted = kind == .checklist ? 6.5 : kind == .cover ? 5 : kind == .zoom ? 2 : 3.5
         let duration = min(wanted, max(0.5, (project.footage?.duration ?? 4) - t))
         let beat = Beat(kind: kind, start: t, duration: duration, params: params)
         project.beats.append(beat)

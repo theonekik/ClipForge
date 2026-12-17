@@ -8,11 +8,14 @@
   .layer { position: absolute; left: 0; right: 0; }
 
   /* Captions */
-  #captions { text-align: center; padding: 0 7vw; box-sizing: border-box; }
+  #captions { text-align: center; padding: 0 7vw; box-sizing: border-box; z-index: 10; }
   #captions .cue { display: inline; line-height: 1.18; }
   .pop .w { display: inline-block; font-weight: 900; color: #fff; margin: 0 .12em;
             -webkit-text-stroke: .09em #000; paint-order: stroke fill;
             text-shadow: 0 .06em .14em rgba(0,0,0,.45); transform-origin: 50% 70%; }
+  /* Over a cover's paper: plain ink, no outline or shadow. */
+  #captions.paper .w { -webkit-text-stroke: 0; text-shadow: none; }
+  #captions.paper.clean .cue { background: none; }
   .clean .cue { background: rgba(0,0,0,.62); color: #fff; font-weight: 600; padding: .12em .45em;
                 border-radius: .25em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
   .clean .w { margin: 0 .08em; }
@@ -54,19 +57,45 @@
         text-shadow: 0 .05em .2em rgba(0,0,0,.5); transform-origin: 50% 60%; }
   .kw .emo { display: block; font-size: 1.5em; margin-bottom: .08em; -webkit-text-stroke: 0; text-shadow: none; }
   .emo { font-family: "Apple Color Emoji"; -webkit-text-stroke: 0; }
+
+  /* Covers: full-frame scenes over the speaker while the voice continues */
+  .cv { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center;
+        box-sizing: border-box; letter-spacing: -.02em; }
+  .cv .ttl { font-weight: 800; line-height: 1.1; margin-bottom: .9em; }
+  .cv .big { font-weight: 900; line-height: .95; letter-spacing: -.04em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cv .lbl { font-weight: 700; line-height: 1.2; margin-top: .5em; }
+  .cv .row { margin-top: 1.1em; }
+  .cv .row .name { font-weight: 700; display: flex; justify-content: space-between; align-items: baseline; gap: 1em; }
+  .cv .row .val { font-weight: 900; font-variant-numeric: tabular-nums; }
+  .cv .track { height: .9em; border-radius: .45em; margin-top: .3em; overflow: hidden; }
+  .cv .fill { height: 100%; border-radius: .45em; width: 0; }
+  .cv .steps { position: relative; }
+  .cv .step { display: flex; align-items: center; gap: .8em; position: relative; }
+  .cv .node { flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 900; color: #fff; }
+  .cv .stxt { font-weight: 800; line-height: 1.12; }
+  .cv .wire { position: absolute; width: .14em; border-radius: .07em; transform-origin: top; }
+  .cv .stmt { font-weight: 850; line-height: 1.08; letter-spacing: -.03em; }
+  .cv .stmt .hl { position: relative; }
+  .cv .stmt .hl::before { content: ""; position: absolute; left: -.08em; right: -.08em; top: .52em; bottom: .02em;
+                          background: var(--sweep-color); transform-origin: left; transform: scaleX(var(--sweep, 0)); z-index: -1; border-radius: .08em; }
 </style>
 </head>
 <body>
   <div class="layer" id="captions"></div>
 <script src="../runtime/timeline.js"></script>
+<script src="../runtime/motion.js"></script>
 <script>
   // One transparent layer for a whole talking-head video: word-timed captions
   // plus timed graphics ("beats"). Rendered at the export size and composited
   // over the footage; the page is a pure function of time.
   const p = Object.assign({
     duration: 10, captions: [], beats: [], captionStyle: "pop", captionPosition: "low",
-    accent: "#D2452C", ink: "#1C1B19", safeTop: 0.12, safeBottom: 0.18,
+    accent: "#D2452C", ink: "#1C1B19", paper: "#F6F3EE", muted: "#8A867D",
+    safeTop: 0.12, safeBottom: 0.18, motion: "corporate", face: null,
   }, CF.params);
+  const M = CFMotion.language(p.motion);
+  // The speaker's head as [left, top, right, bottom] fractions of the frame, or null.
+  const FACE = Array.isArray(p.face) && p.face.length === 4 ? p.face : null;
   const W = innerWidth, H = innerHeight, vertical = W / H < 1;
   const vmin = Math.min(W, H) / 100;
   const ease = (k) => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
@@ -85,8 +114,9 @@
   if (p.captionPosition === "middle") capEl.style.top = H * (vertical ? 0.60 : 0.62) + "px";
   else capEl.style.bottom = H * (p.safeBottom + (vertical ? 0.04 : 0.03)) + "px";
   let shownCue = -1, wordEls = [];
+  const quietCaptions = (p.beats || []).filter((b) => b.kind === "cover" && b.layout === "statement");
   function drawCaptions(t) {
-    if (p.captionStyle === "off") { capEl.innerHTML = ""; return; }
+    if (p.captionStyle === "off" || quietCaptions.some((b) => t >= b.s && t < b.e)) { capEl.innerHTML = ""; shownCue = -1; return; }
     const i = p.captions.findIndex((c) => t >= c.s && t < c.e);
     if (i !== shownCue) {
       shownCue = i; capEl.innerHTML = ""; wordEls = [];
@@ -100,6 +130,11 @@
       }
     }
     if (i < 0) return;
+    // On a cover that has wiped in, captions sit on paper.
+    const onPaper = (p.beats || []).some((b) => b.kind === "cover" && t >= b.s + 0.5 && t < b.e - 0.4);
+    capEl.classList.toggle("paper", onPaper);
+    const base = onPaper ? p.ink : "#fff";
+    if (p.captionStyle === "clean") capEl.querySelector(".cue") && (capEl.querySelector(".cue").style.color = base);
     const cue = p.captions[i];
     const appear = ease((t - cue.s) / 0.12);
     capEl.style.opacity = appear;
@@ -107,12 +142,34 @@
     cue.words.forEach((w, j) => {
       const active = t >= w.s && t < Math.max(w.e, w.s + 0.12);
       const el = wordEls[j];
-      el.style.color = active ? p.accent : "#fff";
+      el.style.color = active ? p.accent : base;
       el.style.transform = active ? `scale(${1 + 0.1 * back((t - w.s) / 0.15)})` : "scale(1)";
     });
   }
 
+  // ---- Placement: overlays go above the head when there is room, else below
+  // it (above the captions); they never sit on the face.
+  const captionTop = H * (1 - p.safeBottom - (vertical ? 0.13 : 0.12));
+  function place(el) {
+    if (!FACE) return;
+    const h = el.offsetHeight, gap = 1.5 * vmin;
+    const aboveFrom = H * (p.safeTop + 0.02), aboveTo = FACE[1] * H - gap;
+    const belowFrom = FACE[3] * H + gap, belowTo = captionTop;
+    if (aboveTo - aboveFrom >= h) { el.style.top = aboveFrom + "px"; return; }
+    if (belowTo - belowFrom >= h) { el.style.top = belowFrom + "px"; el.style.bottom = ""; return; }
+    // Neither fits (a close-up): the hairline and forehead may be covered,
+    // never the eyes; shrink only as far as stays readable.
+    const foreheadTo = (FACE[1] + (FACE[3] - FACE[1]) * 0.28) * H;
+    const roomAbove = foreheadTo - aboveFrom, roomBelow = belowTo - belowFrom;
+    const [from, room] = roomAbove >= roomBelow ? [aboveFrom, roomAbove] : [belowFrom, roomBelow];
+    el.style.top = from + "px"; el.style.bottom = "";
+    if (room < h) el.dataset.fit = Math.max(0.8, room / h);
+  }
+  const fitScale = (el) => Number(el.dataset.fit || 1);
+
   // ---- Beats
+  // Covers' content area: below the top safe zone, above the captions.
+  const area = { top: H * (p.safeTop + 0.03), bottom: H * p.safeBottom + capSize * vmin * 2.9 };
   const beats = (p.beats || []).map((b) => {
     const el = document.createElement("div");
     if (b.kind === "lowerThird") {
@@ -133,6 +190,7 @@
       const max = W * 0.86;   // shrink long callouts to fit
       let size = parseFloat(el.style.fontSize);
       while (el.offsetWidth > max && size > 10) { size *= 0.93; el.style.fontSize = size + "px"; }
+      place(el);
     } else if (b.kind === "stat") {
       el.className = "st";
       el.innerHTML = `<div class="num"></div><div class="lbl"></div>`;
@@ -142,6 +200,7 @@
       el.querySelector(".lbl").textContent = b.label || "";
       el.style.left = (vertical ? 6 : 5) * vmin + "px";
       el.style.top = H * (p.safeTop + 0.04) + "px";
+      document.body.appendChild(el); place(el);
     } else if (b.kind === "checklist") {
       el.className = "cl";
       const size = (vertical ? 4.6 : 3.6) * vmin;
@@ -171,6 +230,7 @@
         el.querySelectorAll(".box").forEach((x) => { x.style.width = x.style.height = size * k * 1.15 + "px"; });
         const ttl = el.querySelector(".ttl"); if (ttl) ttl.style.fontSize = size * k * 1.08 + "px";
       }
+      place(el);
     } else if (b.kind === "keyword") {
       el.className = "kw";
       el.innerHTML = (b.emoji ? `<span class="emo"></span>` : "") + `<span class="txt"></span>`;
@@ -183,6 +243,9 @@
       const max = W * 0.88;
       let size = parseFloat(el.style.fontSize);
       while (el.offsetWidth > max && size > 10) { size *= 0.93; el.style.fontSize = size + "px"; }
+      place(el);
+    } else if (b.kind === "cover") {
+      b._pending = el;   // built below, once the cover helpers exist
     } else {
       return null;   // footage effects (zoom) are applied by the compositor
     }
@@ -193,21 +256,26 @@
   const fmt = (v, d) => new Intl.NumberFormat("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
   function drawBeats(t) {
     for (const { b, el } of beats) {
-      const s = b.s, e = b.e, k = envelope(t, s, e);
+      const s = b.s, e = b.e;
+      if (b.kind === "cover") { drawCover(b, el, t); continue; }
+      const k = M.envelope(t, s, e);
       el.style.opacity = k;
       if (k === 0) continue;
+      const fit = fitScale(el);
       if (b.kind === "lowerThird") {
-        const slide = ease((t - s) / 0.45);
+        const slide = M.in(t, s, 1.3);
         el.style.transform = `translateX(${(slide - 1) * 30 * vmin}px)`;
       } else if (b.kind === "callout") {
-        el.style.transform = `translateX(-50%) scale(${0.6 + 0.4 * back((t - s) / 0.35)})`;
+        el.style.transform = `translateX(-50%) scale(${fit * (0.6 + 0.4 * M.in(t, s, 1, M.pop))})`;
       } else if (b.kind === "stat") {
         const roll = ease((t - s) / 1.1);
         const d = Math.max(0, Math.min(3, Math.round(b.decimals || 0)));
         el.querySelector(".num").textContent = `${b.prefix || ""}${fmt((Number(b.value) || 0) * roll, d)}${b.suffix || ""}`;
-        el.style.transform = `translateY(${(1 - ease((t - s) / 0.4)) * -3 * vmin}px)`;
+        el.style.transformOrigin = "0 0";
+        el.style.transform = `translateY(${(1 - M.in(t, s)) * -3 * vmin}px) scale(${fit})`;
       } else if (b.kind === "checklist") {
-        el.style.transform = `translateX(${(ease((t - s) / 0.45) - 1) * 12 * vmin}px)`;
+        el.style.transformOrigin = "0 0";
+        el.style.transform = `translateX(${(M.in(t, s, 1.3) - 1) * 12 * vmin}px) scale(${fit})`;
         for (const it of b._items) {
           // Each item fades in just before it is said, then ticks.
           const show = ease((t - (it.at - 0.25)) / 0.3);
@@ -219,10 +287,165 @@
           it.box.style.transform = `scale(${tick > 0 && tick < 1 ? 1 + 0.18 * Math.sin(Math.PI * tick) : 1})`;
         }
       } else if (b.kind === "keyword") {
-        el.style.transform = `translateX(-50%) scale(${0.4 + 0.6 * back((t - s) / 0.32)})`;
+        el.style.transform = `translateX(-50%) scale(${fit * (0.4 + 0.6 * M.in(t, s, 1, M.pop))})`;
       }
     }
   }
+
+  // ---- Covers. Each is opaque once its wipe is in; structure leads its words,
+  // figures settle on the word that says them, statements rise as spoken.
+  function spread(b, items) {
+    const n = items.length, from = b.s + 0.7, to = Math.max(from + 0.5, b.e - 1.3);
+    return items.map((it, i) => Object.assign({}, it, { at: Number(it.at) || (from + (to - from) * (n > 1 ? i / (n - 1) : 0)) }));
+  }
+  // A cover fills its frame: build at the base size, then rebuild larger so
+  // the content takes most of the room between the safe zone and captions.
+  function buildCoverFilled(b, el) {
+    buildCover(b, el, 1);
+    if (b.layout === "statement") return;
+    const kids = [...el.children];
+    if (!kids.length) return;
+    const used = kids[kids.length - 1].getBoundingClientRect().bottom - kids[0].getBoundingClientRect().top;
+    const k = Math.min(1.8, (H - area.top - area.bottom) * 0.8 / Math.max(1, used));
+    if (k < 1.06) return;
+    el.innerHTML = "";
+    buildCover(b, el, k);
+  }
+  const nb = (s) => String(s || "").replace(/-/g, "\u2011");   // keep "Wi-Fi" whole
+  function buildCover(b, el, scale) {
+    el.className = "cv";
+    el.style.background = p.paper; el.style.color = p.ink;
+    el.style.padding = `${area.top}px ${W * (vertical ? 0.08 : 0.1)}px ${area.bottom}px`;
+    const unit = (vertical ? vmin : vmin * 0.9) * scale;
+    const title = (text) => {
+      if (!text) return null;
+      text = nb(text);
+      const d = document.createElement("div"); d.className = "ttl"; d.style.fontSize = 6.2 * unit + "px";
+      const span = document.createElement("span"); span.textContent = text; d.appendChild(span); el.appendChild(d);
+      return CFMotion.maskRise(span);
+    };
+    b._title = title(b.title);
+    if (b.layout === "number") {
+      const big = document.createElement("div"); big.className = "big"; big.style.color = p.accent;
+      const lbl = document.createElement("div"); lbl.className = "lbl"; lbl.style.fontSize = 5.4 * unit + "px";
+      const ls = document.createElement("span"); ls.textContent = b.label || ""; lbl.appendChild(ls);
+      el.append(big, lbl);
+      document.body.appendChild(el);
+      const final = `${b.prefix || ""}${fmt(Number(b.value) || 0, Math.max(0, Math.min(3, b.decimals || 0)))}${b.suffix || ""}`;
+      big.textContent = final;
+      let size = (vertical ? 34 : 30) * vmin; big.style.fontSize = size + "px";
+      while (big.scrollWidth > W * 0.84 && size > 20) { size *= 0.94; big.style.fontSize = size + "px"; }
+      b._big = big; b._label = CFMotion.maskRise(ls);
+      b._at = Number(b.at) || b.s + 1.2;
+    } else if (b.layout === "compare") {
+      const items = spread(b, (b.items || []).slice(0, 4));
+      const max = Math.max(...items.map((i) => Math.abs(Number(i.value) || 0)), 1e-9);
+      b._rows = items.map((it) => {
+        const row = document.createElement("div"); row.className = "row"; row.style.fontSize = 4.8 * unit + "px";
+        row.innerHTML = `<div class="name"><span class="nm"></span><span class="val"></span></div><div class="track"><div class="fill"></div></div>`;
+        row.querySelector(".nm").textContent = nb(it.label || it.text);
+        const lead = Math.abs(Number(it.value) || 0) === max;
+        row.querySelector(".fill").style.background = lead ? p.accent : p.ink;
+        row.querySelector(".val").style.color = lead ? p.accent : p.ink;
+        row.querySelector(".track").style.background = "rgba(0,0,0,.07)";
+        el.appendChild(row);
+        return { row, it, share: Math.abs(Number(it.value) || 0) / max };
+      });
+      document.body.appendChild(el);
+    } else if (b.layout === "steps") {
+      const items = spread(b, (b.items || []).slice(0, 5));
+      const wrap = document.createElement("div"); wrap.className = "steps"; el.appendChild(wrap);
+      const fs = (items.length > 4 ? 5.2 : 5.8) * unit;
+      b._steps = items.map((it, i) => {
+        const row = document.createElement("div"); row.className = "step"; row.style.fontSize = fs + "px";
+        row.style.marginTop = i ? fs * 1.05 + "px" : "0";
+        const node = document.createElement("div"); node.className = "node"; node.textContent = i + 1;
+        node.style.width = node.style.height = fs * 1.7 + "px"; node.style.background = p.accent; node.style.fontSize = fs * 0.8 + "px";
+        const txt = document.createElement("div"); txt.className = "stxt";
+        const span = document.createElement("span"); span.textContent = nb(it.text || it.label); txt.appendChild(span);
+        row.append(node, txt); wrap.appendChild(row);
+        return { row, node, span, it };
+      });
+      document.body.appendChild(el);
+      b._steps.forEach((st) => { st.rise = CFMotion.maskRise(st.span); });
+      // Connectors between node centres.
+      b._wires = b._steps.slice(1).map((st, i) => {
+        const a = b._steps[i].node, z = st.node;
+        const w = document.createElement("div"); w.className = "wire"; w.style.background = p.accent;
+        const ax = a.offsetLeft + a.offsetWidth / 2, ay = a.offsetTop + a.offsetHeight / 2 + b._steps[i].row.offsetTop;
+        const zy = z.offsetTop + z.offsetHeight / 2 + st.row.offsetTop;
+        w.style.left = ax - fs * 0.07 + "px"; w.style.top = ay + "px"; w.style.height = zy - ay + "px";
+        wrap.insertBefore(w, wrap.firstChild);
+        return { w, from: b._steps[i].it.at, to: st.it.at };
+      });
+    } else if (b.layout === "statement") {
+      const st = document.createElement("div"); st.className = "stmt";
+      st.style.setProperty("--sweep-color", p.accent + "38");
+      const words = (b.words && b.words.length ? b.words : String(b.text || "").split(/\s+/).filter(Boolean)
+        .map((w, i, all) => ({ t: w, s: b.s + 0.5 + i * Math.min(0.35, (b.e - b.s - 1.5) / Math.max(1, all.length)) })));
+      const hl = (b.highlight || []).map((w) => String(w).toLowerCase().replace(/[^\p{L}\p{N}%$]/gu, ""));
+      b._words = words.map((w) => {
+        const span = document.createElement("span"); span.textContent = w.t;
+        const key = w.t.toLowerCase().replace(/[^\p{L}\p{N}%$]/gu, "");
+        const isHl = key && hl.includes(key);
+        if (isHl) { span.className = "hl"; span.style.color = p.accent; }
+        st.appendChild(span); st.appendChild(document.createTextNode(" "));
+        return { span, s: Number(w.s) || b.s, hl: isHl };
+      });
+      el.appendChild(st);
+      document.body.appendChild(el);
+      // As large as fits: a short line fills the frame, a long one still fits.
+      let size = (vertical ? 16 : 11) * vmin; st.style.fontSize = size + "px";
+      const room = (H - area.top - area.bottom) * 0.85;
+      while ((st.scrollHeight > room || st.scrollWidth > W * 0.84) && size > 14) { size *= 0.95; st.style.fontSize = size + "px"; }
+      b._words.forEach((w) => { w.rise = CFMotion.maskRise(w.span); });
+    } else {
+      document.body.appendChild(el);
+    }
+  }
+  function drawCover(b, el, t) {
+    const s = b.s, e = b.e;
+    if (t < s || t >= e) { el.style.opacity = 0; return; }
+    el.style.opacity = 1;
+    // Wipe up in, wipe up out; opaque in between.
+    const wipeIn = M.in(t, s, 1.4), wipeOut = 1 - M.out(t, e, 1.2);
+    el.style.clipPath = `inset(${(1 - wipeIn) * 100}% 0 ${wipeOut * 100}% 0)`;
+    if (b._title) b._title(M.in(t, s + 0.15, 1.6));
+    if (b.layout === "number") {
+      const k = M.count(t, b._at);
+      const d = Math.max(0, Math.min(3, Math.round(b.decimals || 0)));
+      b._big.textContent = `${b.prefix || ""}${fmt((Number(b.value) || 0) * k, d)}${b.suffix || ""}`;
+      b._big.style.opacity = Math.min(1, M.in(t, b._at - 1.0, 0.8));
+      b._big.style.transform = `translateY(${(1 - M.in(t, b._at - 1.0, 1.6)) * 4 * vmin}px)`;
+      b._label(M.in(t, b._at + 0.05, 1.4));
+    } else if (b.layout === "compare") {
+      for (const r of b._rows) {
+        const show = M.in(t, r.it.at - 1.0, 1.2), grow = M.count(t, r.it.at, 0.85);
+        r.row.style.opacity = show;
+        r.row.style.transform = `translateY(${(1 - show) * 2 * vmin}px)`;
+        r.row.querySelector(".fill").style.width = r.share * grow * 100 + "%";
+        const d = Math.max(0, Math.min(3, Math.round(b.decimals || 0)));
+        r.row.querySelector(".val").textContent = `${b.prefix || ""}${fmt((Number(r.it.value) || 0) * grow, d)}${b.suffix || ""}`;
+      }
+    } else if (b.layout === "steps") {
+      for (const st of b._steps) {
+        const pop = M.in(t, st.it.at - 0.15, 1, M.pop);
+        st.node.style.transform = `scale(${Math.max(0, pop)})`;
+        st.rise(M.in(t, st.it.at - 0.05, 1.3));
+      }
+      for (const w of b._wires) {
+        const k = CFMotion.curves.inOut((t - w.from) / Math.max(0.2, w.to - 0.15 - w.from));
+        w.w.style.transform = `scaleY(${k})`;
+      }
+    } else if (b.layout === "statement") {
+      for (const w of b._words) {
+        w.rise(M.in(t, w.s - 0.06, 1.1));
+        if (w.hl) w.span.style.setProperty("--sweep", CFMotion.curves.outQuint((t - w.s - 0.15) / 0.45));
+      }
+    }
+  }
+
+  for (const x of beats) if (x && x.b._pending) { buildCoverFilled(x.b, x.b._pending); delete x.b._pending; }
 
   const D = Math.max(0.1, Number(p.duration) || 0.1);
   const tl = new CF.Timeline();

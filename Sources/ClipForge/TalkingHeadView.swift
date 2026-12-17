@@ -270,6 +270,7 @@ struct TalkingHeadInspector: View {
                 }
             }
             if beat.kind == .checklist { ChecklistEditor(model: model, beatID: beat.id) }
+            if beat.kind == .cover { CoverEditor(model: model, beatID: beat.id) }
             ForEach(beat.kind.fields, id: \.key) { field in
                 if beat.kind == .stat && field.key == "value" {
                     TextField(field.label, value: numberBinding(beat.id, field.key), format: .number)
@@ -326,6 +327,10 @@ struct TalkingHeadInspector: View {
             Picker("Framing", selection: $model.project.framing) {
                 ForEach(Framing.allCases, id: \.self) { Text($0.label).tag($0) }
             }
+            Picker("Motion", selection: $model.project.motion) {
+                ForEach(MotionStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .help("How every graphic moves: one style for the whole video")
         }
     }
 
@@ -438,6 +443,102 @@ struct ChecklistEditor: View {
         // Keep the card up until a moment after the last item.
         if let last = items.map(\.at).max() {
             model.project.beats[b].duration = max(model.project.beats[b].duration, last + 2.5 - model.project.beats[b].start)
+        }
+    }
+}
+
+/// A cover scene's layout and content.
+struct CoverEditor: View {
+    @Bindable var model: AppModel
+    let beatID: Beat.ID
+
+    private var index: Int? { model.project.beats.firstIndex { $0.id == beatID } }
+    private var beat: Beat? { index.map { model.project.beats[$0] } }
+    private var now: Double { model.playback?.currentTime ?? beat?.start ?? 0 }
+
+    var body: some View {
+        let layout = beat?.coverLayout ?? .statement
+        Picker("Layout", selection: Binding(get: { layout }, set: setLayout)) {
+            ForEach(Beat.CoverLayout.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        if layout != .statement { TextField("Title", text: text("title")) }
+        switch layout {
+        case .number:
+            TextField("Value", value: number("value"), format: .number)
+            HStack {
+                TextField("Prefix", text: text("prefix"))
+                TextField("Suffix", text: text("suffix"))
+            }
+            TextField("Label", text: text("label"))
+            LabeledContent("Lands at") {
+                HStack {
+                    Text(timecode(beat?.params["at"]?.number ?? (beat?.start ?? 0) + 1.2)).monospacedDigit()
+                    Button("Set to Playhead") { set("at", .number(now)) }
+                }
+            }
+        case .compare, .steps:
+            if layout == .compare { TextField("Unit (suffix)", text: text("suffix")) }
+            let items = beat?.coverItems ?? []
+            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                HStack(spacing: 6) {
+                    TextField(layout == .compare ? "Bar \(i + 1)" : "Step \(i + 1)",
+                              text: Binding(get: { item.text }, set: { v in update { $0[i].text = v } }))
+                    if layout == .compare {
+                        TextField("Value", value: Binding(get: { item.value ?? 0 }, set: { v in update { $0[i].value = v } }),
+                                  format: .number).frame(width: 64)
+                    }
+                    Text(timecode(item.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Button("Set") { let t = now; update { $0[i].at = t } }.help("Reveal this item at the playhead")
+                    Button { update { $0.remove(at: i) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+                }
+            }
+            if items.count < (layout == .compare ? 4 : 5) {
+                Button("Add Item", systemImage: "plus") {
+                    let at = max(now, (items.last?.at ?? beat?.start ?? 0) + 0.6)
+                    update { $0.append((layout == .compare ? "Item" : "Next step", layout == .compare ? 10 : nil, at)) }
+                }
+            }
+        case .statement:
+            TextField("Text", text: text("text"), prompt: Text("Blank: the speaker's own words"), axis: .vertical)
+            TextField("Highlight", text: Binding(
+                get: { (beat?.params["highlight"]?.array ?? []).compactMap(\.string).joined(separator: ", ") },
+                set: { v in set("highlight", .array(v.split(separator: ",").map { .string($0.trimmingCharacters(in: .whitespaces)) }
+                    .filter { $0.string?.isEmpty == false })) }),
+                prompt: Text("Words to colour, separated by commas"))
+        }
+    }
+
+    private func set(_ key: String, _ value: JSONValue) {
+        guard let i = index else { return }
+        model.project.beats[i].params[key] = value
+    }
+
+    private func text(_ key: String) -> Binding<String> {
+        Binding(get: { beat?.params[key]?.string ?? "" }, set: { set(key, .string($0)) })
+    }
+
+    private func number(_ key: String) -> Binding<Double> {
+        Binding(get: { beat?.params[key]?.number ?? 0 }, set: { set(key, .number($0)) })
+    }
+
+    private func update(_ change: (inout [(text: String, value: Double?, at: Double)]) -> Void) {
+        var items = beat?.coverItems ?? []
+        change(&items)
+        set("items", Beat.coverItemsParam(items.sorted { $0.at < $1.at }))
+    }
+
+    private func setLayout(_ layout: Beat.CoverLayout) {
+        guard let b = beat else { return }
+        set("layout", .string(layout.rawValue))
+        switch layout {
+        case .number where b.params["value"]?.number == nil:
+            set("value", .number(42)); set("suffix", .string("%"))
+        case .compare where b.coverItems.count < 2:
+            set("items", Beat.coverItemsParam([("Before", 20, b.start + 1), ("After", 60, b.start + 2.2)]))
+        case .steps where b.coverItems.count < 2:
+            set("items", Beat.coverItemsParam([("First step", nil, b.start + 0.8), ("Second step", nil, b.start + 2),
+                                               ("Third step", nil, b.start + 3.2)]))
+        default: break
         }
     }
 }

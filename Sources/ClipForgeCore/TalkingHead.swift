@@ -20,9 +20,11 @@ public enum TalkingHead {
         }
         let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
         let shown = size.applying(transform)
-        return Footage(file: name, originalName: source.lastPathComponent,
-                       duration: try await asset.load(.duration).seconds,
-                       width: Int(abs(shown.width)), height: Int(abs(shown.height)))
+        var footage = Footage(file: name, originalName: source.lastPathComponent,
+                              duration: try await asset.load(.duration).seconds,
+                              width: Int(abs(shown.width)), height: Int(abs(shown.height)))
+        footage.face = await FaceLocator.locate(dest)
+        return footage
     }
 
     // MARK: Overlay parameters
@@ -39,10 +41,24 @@ public enum TalkingHead {
             .object(["s": .number(cue.start), "e": .number(cue.end),
                      "words": .array(cue.words.map { .object(["t": .string($0.text), "s": .number($0.start), "e": .number($0.end)]) })])
         }
+        let spoken = project.footage?.words ?? []
         let beats: [JSONValue] = project.beats.filter { !$0.kind.isFootageEffect }.sorted { $0.start < $1.start }.map { b in
             var o = b.params
             o["kind"] = .string(b.kind.rawValue); o["s"] = .number(b.start); o["e"] = .number(b.end)
+            // A statement cover reveals the words as they are said, unless it
+            // has its own text.
+            if b.kind == .cover, b.coverLayout == .statement, (b.params["text"]?.string ?? "").isEmpty {
+                o["words"] = .array(spoken.filter { $0.start >= b.start - 0.05 && $0.start < b.end - 0.4 }
+                    .map { .object(["t": .string($0.text), "s": .number($0.start)]) })
+            }
             return .object(o)
+        }
+        let format = project.aspect.format(fps: project.fps)
+        let output = CGSize(width: format.width, height: format.height)
+        var face: JSONValue = .null
+        if let footage = project.footage, let box = footage.face {
+            let fits = project.framing.fits(footage: CGSize(width: footage.width, height: footage.height), output: output)
+            face = .array(FaceLocator.mapped(box, footage: footage, output: output, fits: fits).map { .number($0) })
         }
         return [
             "duration": .number(project.footage?.duration ?? 1),
@@ -50,6 +66,7 @@ public enum TalkingHead {
             "captionStyle": .string(project.captions.style.rawValue),
             "captionPosition": .string(project.captions.position.rawValue),
             "accent": .string(project.style.accent), "ink": .string(project.style.ink),
+            "paper": .string(project.style.background), "motion": .string(project.motion.rawValue), "face": face,
             "safeTop": .number(project.aspect.safeArea.top), "safeBottom": .number(project.aspect.safeArea.bottom),
         ]
     }
@@ -81,6 +98,15 @@ public enum TalkingHead {
         - zoom: {"kind":"zoom","start":s,"duration":d,"scale":1.15}
           A punch-in on the speaker for emphasis: a question, a surprising line, a key claim. 1 to 3 seconds,
           scale 1.1 to 1.25, 2 to 4 per minute. Zooms may overlap other graphics.
+        - cover: a full-frame scene that replaces the speaker while their voice continues. The strongest
+          graphic: plan one cover for every 25 to 40 seconds of video, at the moments where seeing beats hearing. 3 to 8 seconds.
+          Never in the first or last 3 seconds, and leave the speaker on screen between covers. Layouts:
+          {"kind":"cover","layout":"number","start":s,"duration":d,"title":"2 to 5 words","value":n,"prefix":"","suffix":"%","label":"what it measures","at":seconds the number is said}
+          {"kind":"cover","layout":"compare","start":s,"duration":d,"title":"…","suffix":"","items":[{"text":"1 to 3 words","value":n,"at":seconds}]}  (2 to 4 bars, only for real figures)
+          {"kind":"cover","layout":"steps","start":s,"duration":d,"title":"…","items":[{"text":"2 to 4 words","at":seconds}]}  (2 to 5 steps of a process)
+          {"kind":"cover","layout":"statement","start":s,"duration":d,"highlight":["1 to 3 key words the speaker says"]}
+            (the speaker's own sentence appears word by word: use it for the single most quotable line)
+        Choose per moment: speaker only (most of the time), a small graphic over the speaker, or a cover.
         Callouts may also have "emoji" (one emoji that fits the words, or empty).
         Durations are 3 to 5 seconds unless stated. Start each graphic when its words are spoken.
         Callout text restates the speaker's point in their own words; never invent claims.
@@ -101,18 +127,27 @@ public enum TalkingHead {
             (beats, errors) = parseBeats(reply, duration: footage.duration, speaker: speaker)
         }
         if ProcessInfo.processInfo.environment["CLIPFORGE_DEBUG"] != nil { print("model reply:\n\(reply)") }
+        beats = mergedChecklists(beats)
         beats = beats.compactMap { snap($0, to: footage.words, duration: footage.duration) }
         // Spoken figures the model missed still get a stat card, and win over
         // a callout planned at nearly the same moment.
-        for stat in heuristicBeats(footage, speaker: nil)
-        where !beats.contains(where: { $0.kind == .stat && abs($0.start - stat.start) < 3 }) {
+        let ruleStats = heuristicBeats(footage, speaker: nil, cover: false).filter { $0.kind == .stat }
+        // A model that planned no cover still gets the rule-based one.
+        if !beats.contains(where: { $0.kind == .cover }), let cover = heuristicCover(ruleStats, duration: footage.duration) {
+            beats.removeAll { $0.kind != .zoom && $0.start < cover.end && $0.end > cover.start }
+            beats.append(cover)
+        }
+        for stat in ruleStats
+        where !beats.contains(where: { ($0.kind == .stat && abs($0.start - stat.start) < 3)
+                                    || ($0.kind == .cover && stat.start >= $0.start - 0.5 && stat.start < $0.end) }) {
             beats.removeAll { $0.kind == .callout && abs($0.start - stat.start) < 3 }
             beats.append(stat)
         }
         // Lists the model missed become a checklist; the checklist replaces
         // callouts during the list.
-        if !beats.contains(where: { $0.kind == .checklist }), let list = heuristicChecklist(footage.words) {
-            beats.removeAll { $0.kind != .zoom && $0.start < list.end && $0.end > list.start }
+        if !beats.contains(where: { $0.kind == .checklist || $0.coverLayout == .steps && $0.kind == .cover }),
+           let list = heuristicChecklist(footage.words) {
+            beats.removeAll { $0.kind != .zoom && $0.kind != .cover && $0.start < list.end && $0.end > list.start }
             beats.append(list)
         }
         if !beats.contains(where: { $0.kind == .zoom }) { beats += heuristicZooms(footage.words, duration: footage.duration) }
@@ -121,7 +156,7 @@ public enum TalkingHead {
         beats.removeAll { b in
             b.kind == .callout && figures.contains { b.params["text"]?.string?.contains($0) == true }
         }
-        return (spaced(beats), true, errors.isEmpty ? nil : "Skipped \(errors.count) invalid graphic(s): \(errors.prefix(3).joined(separator: "; "))")
+        return (spaced(beats, duration: footage.duration), true, errors.isEmpty ? nil : "Skipped \(errors.count) invalid graphic(s): \(errors.prefix(3).joined(separator: "; "))")
     }
 
     static func parseBeats(_ reply: String, duration: Double, speaker: String? = nil) -> ([Beat], [String]) {
@@ -178,6 +213,37 @@ public enum TalkingHead {
                 }
                 params["text"] = .string(text)
                 params["emoji"] = .string(Self.singleEmoji(item["emoji"] as? String).nonEmpty ?? inlineEmoji)
+            case .cover:
+                guard let layout = Beat.CoverLayout(rawValue: item["layout"] as? String ?? "") else {
+                    errors.append("cover without a known layout"); continue
+                }
+                let num = { (v: Any?) in (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap { Double($0.filter { $0.isNumber || $0 == "." }) } }
+                params["layout"] = .string(layout.rawValue)
+                if let title = item["title"] as? String, !title.isEmpty, title.count <= 40 { params["title"] = .string(title) }
+                for key in ["prefix", "suffix", "label"] { if let v = item[key] as? String { params[key] = .string(v) } }
+                let end = min(duration, start + min(8, max(3, (item["duration"] as? NSNumber)?.doubleValue ?? 5)))
+                switch layout {
+                case .number:
+                    guard let v = num(item["value"]) else { errors.append("number cover without a value"); continue }
+                    params["value"] = .number(v)
+                    if let at = num(item["at"]) { params["at"] = .number(min(max(at, start + 0.6), end - 1)) }
+                case .compare, .steps:
+                    let raw = item["items"] as? [[String: Any]] ?? []
+                    var items: [(text: String, value: Double?, at: Double)] = []
+                    for (i, it) in raw.prefix(layout == .compare ? 4 : 5).enumerated() {
+                        guard let text = (it["text"] ?? it["label"]) as? String, !text.isEmpty else { continue }
+                        let at = num(it["at"]) ?? start + 0.8 + Double(i) * 1.2
+                        items.append((String(text.prefix(28)), num(it["value"]), min(max(at, start + 0.5), end - 1)))
+                    }
+                    if layout == .compare { items.removeAll { $0.value == nil } }
+                    guard items.count >= 2 else { errors.append("\(layout.rawValue) cover needs 2 or more items"); continue }
+                    params["items"] = Beat.coverItemsParam(items.sorted { $0.at < $1.at })
+                case .statement:
+                    let hl = (item["highlight"] as? [Any] ?? []).compactMap { $0 as? String }.prefix(3)
+                    params["highlight"] = .array(hl.map { .string($0) })
+                }
+                beats.append(Beat(kind: kind, start: start, duration: end - start, params: params))
+                continue
             case .zoom:
                 let scale = min(1.3, max(1.08, (item["scale"] as? NSNumber)?.doubleValue ?? 1.15))
                 params["scale"] = .number(scale)
@@ -245,19 +311,65 @@ public enum TalkingHead {
         return String(first)
     }
 
-    /// Drops graphics that would crowd each other (the skill's 2-second gap).
-    /// Zooms change the footage, so they only need to stay apart from each other.
-    static func spaced(_ beats: [Beat]) -> [Beat] {
+    /// The rhythm rules (docs/motion-design.md). Covers own their moment:
+    /// none in the first or last 2.5 s, 3 to 8 s long, and the speaker back
+    /// on screen for at least 2.5 s between them; nothing else shows during a
+    /// cover. Other graphics keep the skill's 2-second gap, and zooms only
+    /// need to stay apart from each other.
+    static func spaced(_ beats: [Beat], duration: Double = .infinity) -> [Beat] {
+        var covers: [Beat] = []
+        for var c in beats.filter({ $0.kind == .cover }).sorted(by: { $0.start < $1.start }) {
+            let room = duration - 2.5 - c.start
+            guard c.start >= 2.5, room >= 3 else { continue }
+            c.duration = min(8, room, max(3, c.duration))
+            if let last = covers.last, c.start < last.end + 2.5 { continue }
+            covers.append(c)
+        }
+        let duringCover = { (b: Beat) in covers.contains { b.start < $0.end + 0.3 && b.end > $0.start - 0.3 } }
         var kept: [Beat] = [], zooms: [Beat] = []
-        for z in beats.filter({ $0.kind == .zoom }).sorted(by: { $0.start < $1.start }) {
+        for z in beats.filter({ $0.kind == .zoom }).sorted(by: { $0.start < $1.start }) where !duringCover(z) {
             if let last = zooms.last, z.start < last.end + 3 { continue }
             zooms.append(z)
         }
-        for b in beats.filter({ $0.kind != .zoom }).sorted(by: { $0.start < $1.start }) {
-            if let last = kept.last(where: { $0.kind != .lowerThird || b.kind == .lowerThird }), b.start < last.end + 2 { continue }
-            kept.append(b)
+        // The more informative graphic wins a clash, not the earlier one.
+        let rank: [Beat.Kind: Int] = [.checklist: 0, .stat: 1, .lowerThird: 2, .keyword: 3, .callout: 4]
+        let candidates = beats.filter { $0.kind != .zoom && $0.kind != .cover && !duringCover($0) }
+            .sorted { (rank[$0.kind] ?? 9, $0.start) < (rank[$1.kind] ?? 9, $1.start) }
+        for b in candidates {
+            // A lower third may share the screen with one other graphic.
+            let clash = kept.contains { k in
+                (k.kind == .lowerThird) == (b.kind == .lowerThird) && b.start < k.end + 2 && k.start < b.end + 2
+            }
+            if !clash { kept.append(b) }
         }
-        return (kept + zooms).sorted { $0.start < $1.start }
+        return (covers + kept + zooms).sorted { $0.start < $1.start }
+    }
+
+    /// Models sometimes repeat a growing checklist; keep one per list, with
+    /// the most items, shown from the first one's start.
+    static func mergedChecklists(_ beats: [Beat]) -> [Beat] {
+        var out: [Beat] = []
+        for b in beats.sorted(by: { $0.start < $1.start }) {
+            if b.kind == .checklist, let i = out.lastIndex(where: { $0.kind == .checklist && b.start < $0.end + 12 }) {
+                let first = out[i]
+                var merged = b.checklistItems.count >= first.checklistItems.count ? b : first
+                merged.start = first.start
+                merged.duration = max(first.end, b.end) - first.start
+                out[i] = merged
+            } else { out.append(b) }
+        }
+        return out
+    }
+
+    /// Without a model: the first spoken figure that isn't at the very start
+    /// or end becomes a full-frame number, so every video gets one cover.
+    static func heuristicCover(_ stats: [Beat], duration: Double) -> Beat? {
+        guard let stat = stats.first(where: { $0.kind == .stat && $0.start >= 3.5 && $0.start <= duration - 6 }) else { return nil }
+        var params = stat.params
+        params["layout"] = .string("number")
+        params["at"] = .number(stat.start + 0.3)
+        let start = stat.start - 0.9
+        return Beat(kind: .cover, start: start, duration: min(5, duration - 2.5 - start), params: params)
     }
 
     /// A checklist when the speaker enumerates ("First… Second… Finally…").
@@ -312,7 +424,7 @@ public enum TalkingHead {
         ["unknown", "n/a", "none", "speaker", "your name", "name"].contains(s.lowercased().trimmingCharacters(in: .whitespaces))
     }
 
-    static func heuristicBeats(_ footage: Footage, speaker: String?) -> [Beat] {
+    static func heuristicBeats(_ footage: Footage, speaker: String?, cover: Bool = true) -> [Beat] {
         var beats: [Beat] = []
         if let speaker, !speaker.trimmingCharacters(in: .whitespaces).isEmpty {
             beats.append(Beat(kind: .lowerThird, start: min(0.8, footage.duration / 4), duration: min(4, footage.duration / 2),
@@ -342,8 +454,12 @@ public enum TalkingHead {
             beats.removeAll { $0.start < list.end && $0.end > list.start }
             beats.append(list)
         }
+        if cover, let cover = heuristicCover(beats, duration: footage.duration) {
+            beats.removeAll { $0.kind == .stat && abs($0.start - cover.start) < 2 }
+            beats.append(cover)
+        }
         beats += heuristicZooms(footage.words, duration: footage.duration)
-        return spaced(beats)
+        return spaced(beats, duration: footage.duration)
     }
 
     /// Words grouped into sentences, with the time each starts.

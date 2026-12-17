@@ -41,6 +41,7 @@ public enum JSONValue: Codable, Hashable, Sendable {
 
     public var string: String? { if case .string(let s) = self { s } else { nil } }
     public var number: Double? { if case .number(let n) = self { n } else { nil } }
+    public var array: [JSONValue]? { if case .array(let a) = self { a } else { nil } }
     public var lines: [String]? {
         if case .array(let a) = self { a.compactMap(\.string) } else { nil }
     }
@@ -203,6 +204,9 @@ public struct Footage: Codable, Hashable, Sendable {
     public var width: Int
     public var height: Int
     public var words: [TimedWord]
+    /// The speaker's head (with hair and some room) as [left, top, right,
+    /// bottom] fractions of the upright footage frame; nil until located.
+    public var face: [Double]?
     public init(file: String, originalName: String, duration: Double, width: Int, height: Int, words: [TimedWord] = []) {
         self.file = file; self.originalName = originalName; self.duration = duration
         self.width = width; self.height = height; self.words = words
@@ -254,6 +258,20 @@ public struct CaptionSettings: Codable, Hashable, Sendable {
 }
 
 /// How footage fills the output frame.
+/// The motion language for a whole video: one personality, so every move
+/// comes from the same hand (see docs/motion-design.md).
+public enum MotionStyle: String, Codable, CaseIterable, Sendable {
+    case premium, corporate, playful, energetic
+    public var label: String {
+        switch self {
+        case .premium: "Premium: calm, elegant"
+        case .corporate: "Clean: crisp, professional"
+        case .playful: "Playful: bouncy"
+        case .energetic: "Energetic: fast, punchy"
+        }
+    }
+}
+
 public enum Framing: String, Codable, CaseIterable, Sendable {
     /// Fill when footage and output share an orientation, otherwise fit.
     case auto
@@ -282,9 +300,10 @@ public enum Framing: String, Codable, CaseIterable, Sendable {
 /// A graphic shown over the footage for a stretch of time.
 public struct Beat: Codable, Hashable, Sendable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
-        case lowerThird, callout, stat, checklist, keyword, zoom
+        case lowerThird, callout, stat, checklist, keyword, zoom, cover
         public var label: String {
             switch self {
+            case .cover: "Cover scene"
             case .lowerThird: "Lower third"
             case .callout: "Callout"
             case .stat: "Stat card"
@@ -301,6 +320,7 @@ public struct Beat: Codable, Hashable, Sendable, Identifiable {
             case .checklist: "checklist"
             case .keyword: "textformat.size"
             case .zoom: "plus.magnifyingglass"
+            case .cover: "rectangle.inset.filled"
             }
         }
         /// Editable text fields for this kind (checklist items and zoom scale
@@ -312,7 +332,7 @@ public struct Beat: Codable, Hashable, Sendable, Identifiable {
             case .stat: [("value", "Number"), ("prefix", "Before"), ("suffix", "After"), ("label", "Label")]
             case .checklist: [("title", "Title")]
             case .keyword: [("text", "Text"), ("emoji", "Emoji")]
-            case .zoom: []
+            case .zoom, .cover: []
             }
         }
         /// Zooms change the footage, not the graphics layer, and may overlap
@@ -339,7 +359,45 @@ public struct Beat: Codable, Hashable, Sendable, Identifiable {
             "\(params["title"]?.string.map { $0.isEmpty ? "" : $0 + ": " } ?? "")\(checklistItems.map(\.text).joined(separator: " · "))"
         case .keyword: [params["emoji"]?.string, params["text"]?.string].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         case .zoom: String(format: "%.0f%%", (params["scale"]?.number ?? 1.15) * 100)
+        case .cover:
+            [params["title"]?.string, params["text"]?.string,
+             params["value"]?.number.map { "\(params["prefix"]?.string ?? "")\(String(format: "%g", $0))\(params["suffix"]?.string ?? "")" },
+             params["label"]?.string,
+             coverItems.isEmpty ? nil : coverItems.map(\.text).joined(separator: " · ")]
+                .compactMap { $0 }.filter { !$0.isEmpty }.first ?? coverLayout.label
         }
+    }
+
+    /// What a cover scene shows.
+    public enum CoverLayout: String, CaseIterable, Sendable {
+        case number, compare, steps, statement
+        public var label: String {
+            switch self {
+            case .number: "One number"
+            case .compare: "Comparison bars"
+            case .steps: "Steps"
+            case .statement: "Statement"
+            }
+        }
+    }
+    public var coverLayout: CoverLayout { params["layout"]?.string.flatMap(CoverLayout.init) ?? .statement }
+
+    /// A cover's items: steps (text) or bars (text and value), each with the
+    /// time it lands.
+    public var coverItems: [(text: String, value: Double?, at: Double)] {
+        guard case .array(let list)? = params["items"] else { return [] }
+        return list.enumerated().compactMap { i, v in
+            guard case .object(let o) = v, let text = o["text"]?.string ?? o["label"]?.string else { return nil }
+            return (text, o["value"]?.number, o["at"]?.number ?? start + 0.8 + Double(i) * 1.2)
+        }
+    }
+
+    public static func coverItemsParam(_ items: [(text: String, value: Double?, at: Double)]) -> JSONValue {
+        .array(items.map { it in
+            var o: [String: JSONValue] = ["text": .string(it.text), "label": .string(it.text), "at": .number(it.at)]
+            if let v = it.value { o["value"] = .number(v) }
+            return .object(o)
+        })
     }
 
     /// Checklist items and when each is said.
@@ -374,6 +432,7 @@ public struct Project: Codable, Hashable, Sendable {
     public var captions: CaptionSettings
     public var beats: [Beat]
     public var framing: Framing = .auto
+    public var motion: MotionStyle = .corporate
 
     public init(title: String, kind: ProjectKind = .explainer, skill: String? = nil,
                 aspect: AspectPreset = .landscape16x9, fps: Int = 30,
@@ -385,7 +444,7 @@ public struct Project: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, title, kind, skill, aspect, fps, style, voice, scenes, footage, captions, beats, framing
+        case version, title, kind, skill, aspect, fps, style, voice, scenes, footage, captions, beats, framing, motion
     }
 
     /// Reads version 1 files too (no kind, skill, footage, captions or beats).
@@ -403,6 +462,7 @@ public struct Project: Codable, Hashable, Sendable {
         captions = try c.decodeIfPresent(CaptionSettings.self, forKey: .captions) ?? .init()
         beats = try c.decodeIfPresent([Beat].self, forKey: .beats) ?? []
         framing = try c.decodeIfPresent(Framing.self, forKey: .framing) ?? .auto
+        motion = try c.decodeIfPresent(MotionStyle.self, forKey: .motion) ?? .corporate
     }
 
     public var format: RenderFormat { aspect.format(fps: fps) }

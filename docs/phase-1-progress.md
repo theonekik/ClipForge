@@ -217,3 +217,40 @@ restrained colour; accent for selection and state only):
 - Still to do (templates, not the app): the title, big-number and end-card
   templates leave most of the frame empty, and the title template's kicker
   above the headline is a pattern impeccable rejects outright.
+
+
+## Motion design, phase A: talking-head covers (Dec 2026)
+
+Adopted from the iart motion, b-roll, kinetic-typography and animation skill
+packs; the design is in [motion-design.md](motion-design.md).
+
+- Shared motion runtime (`Templates/runtime/motion.js`) with four styles
+  (Premium, Clean, Playful, Energetic), chosen per project in the inspector.
+- Cover scenes: full-frame scenes while the voice continues. Layouts:
+  one number (counts up and settles on its word), comparison bars, steps
+  joined by a drawn line, and a statement revealed word by word as spoken,
+  with highlighted words. Each grows to fill the frame. Captions turn to plain
+  ink over a cover.
+- Face box from Apple Vision (median of 8 frames) at import, on open for
+  older projects, and in `clipforge-cli suggest`. Overlays go above or below
+  the face; on a close-up they may cover the hairline, never the eyes, and
+  shrink no further than 80%.
+- Rhythm rules: no cover in the first or last 2.5 s, covers 3 to 8 s, at
+  least 2.5 s of speaker between covers, nothing else during a cover. Clashes
+  are won by the more informative graphic (checklist, stat, lower third,
+  keyword, callout), not the earlier one.
+- Planner: the prompt describes the three treatments and cover layouts, and
+  asks for one cover per 25 to 40 s. Without a model, or when the model plans
+  none, the first spoken figure becomes a number cover. Repeated growing
+  checklists from a model are merged.
+- App: cover editor (layout, title, value, items with reveal times,
+  statement text and highlights), Add at Playhead offers covers.
+- Tested on the iPhone clip (89 s, 9:16): stills of all four layouts and a
+  full export, 35 s at 150 MB peak. Gemini Flash-Lite planned a statement
+  cover on its own; Nemotron planned none (the rule-based cover filled in)
+  and took 22 to 486 s per run on NVIDIA's hosted service.
+- Fixed while testing: the overlay failed to load ("Script error") because
+  covers were built before their helpers were declared.
+- Not yet: phase B (explainer upgrades), C (QC checks for text off frame and
+  face collisions) and D (looks, soundtrack). The step fields in the cover
+  editor are narrow.
