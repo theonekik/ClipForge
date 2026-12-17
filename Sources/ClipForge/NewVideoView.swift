@@ -304,6 +304,7 @@ struct FacelessForm: View {
     @Bindable var model: AppModel
     let back: () -> Void
     @State private var r = FacelessRequest()
+    @State private var look: LookChoice?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -341,10 +342,7 @@ struct FacelessForm: View {
                     Text(r.source == .idea ? "Written by \(model.settings.model(for: .writing)?.name ?? model.settings.model(for: .planning)?.name ?? "no model yet: set one in Settings → Models"). You can edit every word afterwards." : "")
                 }
                 Section("Look") {
-                    Picker("Look", selection: $r.look) {
-                        ForEach(model.looks?.looks ?? []) { l in Text("\(l.name) · \(l.category)").tag(l.id) }
-                    }
-                    if let l = model.looks?.look(r.look) { Text(l.summary).font(.callout).foregroundStyle(.secondary) }
+                    LookField(model: model, choice: $look)
                 }
                 Section("Shapes, captions and music") {
                     Toggle("16:9 for YouTube", isOn: shape(.landscape16x9))
@@ -364,14 +362,25 @@ struct FacelessForm: View {
                 Text("Voice, shots and pictures are made on this Mac; only the writing and shot design call your models.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Make Video") { Task { await model.createFaceless(r) } }
+                Button("Make Video") {
+                    var req = r
+                    if case .ready(let id) = look { req.look = id }
+                    let studio: Studio.Style? = if case .studio(let s) = look { s } else { nil }
+                    Task {
+                        await model.createFaceless(req)
+                        // A Studio style: the video starts in the default look and switches when the new one is built.
+                        if let studio, model.project.kind == .faceless, model.errorMessage == nil {
+                            model.makeStudioLook(studio, useIt: true)
+                        }
+                    }
+                }
                     .keyboardShortcut(.defaultAction)
                     .disabled(r.source == .idea ? r.idea.trimmingCharacters(in: .whitespaces).isEmpty
                               : r.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(.horizontal, 24).padding(.vertical, 14)
         }
-        .onAppear { r = model.newFacelessRequest() }
+        .onAppear { r = model.newFacelessRequest(); look = .ready(r.look) }
     }
 
     private func shape(_ a: AspectPreset) -> Binding<Bool> {
