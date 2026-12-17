@@ -1,0 +1,60 @@
+{
+  "id": "stick-explainer",
+  "name": "Stick explainer",
+  "summary": "Plain stick people on warm paper with one red accent, acting out the logic of each line: people join hands into chains, ripples run along a line, crowds light up, numbers count up beside them.",
+  "category": "Explainer",
+  "kind": "film",
+  "mode": "quick",
+  "page": "index.html",
+  "defaultFormats": [
+    "landscape16x9",
+    "portrait9x16"
+  ],
+  "shotSeconds": {
+    "landscape": [
+      3.5,
+      7
+    ],
+    "portrait": [
+      2.2,
+      4.5
+    ]
+  },
+  "captions": {
+    "style": "clean",
+    "position": "low"
+  },
+  "cutSound": "tick",
+  "music": "calm",
+  "rules": [
+    "One idea per shot. Pick the move that shows the logic of the line: a connection is join, a sequence of steps is chain, something spreading is ripple, a share of people is crowd, a broken link is letgo, a comparison of amounts is bars, everyone around one person is rings, a single figure is number, anything else is statement.",
+    "The headline is 2 to 7 plain words that state the point, never a copy of the narration; leave it empty when the picture says it all.",
+    "accentWord is the one word of the headline that matters most; it is drawn in red.",
+    "Pin word to the spoken word where the move happens (the clasp, the pulse, the number).",
+    "Use a different move from the shot before whenever the line allows; statement at most every third shot.",
+    "The first shot is the hook: a number or a statement with the most surprising fact of the video."
+  ],
+  "shotFields": {
+    "move": "one of statement, number, join, chain, ripple, crowd, letgo, bars, rings",
+    "headline": "2–7 words on screen (or empty)",
+    "accentWord": "the one headline word drawn in red",
+    "sub": "optional second line, up to 8 words, what it means",
+    "word": "the narration word the move happens on",
+    "react": "statement only: how the person reacts, one of up, point, shrug, think, wave, slump",
+    "people": "statement only: 1 or 2",
+    "value": "number: the number exactly as said (4.7, 700000000); prefix/suffix for units such as $ or steps",
+    "prefix": "number: text before the value",
+    "suffix": "number: text after the value",
+    "a": "join: label under the left person (1–2 words)",
+    "b": "join: label under the right person",
+    "from": "chain: label at the left end",
+    "to": "chain: label at the right end",
+    "count": "chain: people between the ends (1–8); ripple and letgo: people in the row; crowd: people in the crowd (6–80); rings: people in the ring",
+    "unit": "chain: what each link is called (steps, hops, handshakes)",
+    "source": "ripple: which person starts it (0 = leftmost)",
+    "highlight": "crowd: how many light up in red",
+    "break": "letgo: after which person the line breaks (0-based)",
+    "items": "bars: 2–4 rows [{\"label\", \"value\"}]",
+    "label": "rings: a short label under the ring"
+  }
+}

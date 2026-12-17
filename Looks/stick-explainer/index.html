@@ -1,0 +1,454 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Stick explainer</title>
+<style>
+  @font-face { font-family: "Jost"; font-weight: 100 900; src: url("fonts/Jost.ttf"); }
+  html, body { margin: 0; overflow: hidden; background: #F3F0EA; }
+  canvas { display: block; }
+</style>
+</head><body>
+<canvas id="c"></canvas>
+<script>
+// Stick explainer: plain stick people on warm paper with one accent colour,
+// acting out the logic of each line (after Lemo-Opuscar's stick-explainer
+// style). Each shot is a "move" the planner picks: statement, number, join,
+// chain, ripple, crowd, letgo, bars or rings, with short labels, pinned to
+// the word that triggers it. Laid out separately for 16:9 and 9:16.
+"use strict";
+const P = Object.assign({ shots: [], chapters: [], duration: 10, safeTop: 0.06, safeBottom: 0.06 }, window.__params || {});
+const cv = document.getElementById("c"), g = cv.getContext("2d");
+const SW = innerWidth, SH = innerHeight, portrait = SH > SW;
+cv.width = SW; cv.height = SH;
+const VW = portrait ? 1080 : 1920, VH = portrait ? 1920 : 1080, unit = SW / VW;
+const C = { paper: "#F3F0EA", ink: "#24242C", mute: "#9C978C", tint: "#E2DDD2", sig: "#EB4A2A", soft: "#F4C3B4" };
+const TAU = Math.PI * 2;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), lerp = (a, b, t) => a + (b - a) * t;
+const seg = (t, a, b) => clamp((t - a) / Math.max(1e-6, b - a));
+const eo = (x) => { x = clamp(x); return 1 - Math.pow(1 - x, 3); };
+const eio = (x) => { x = clamp(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+// A spring step: 0 → 1 with about 20 % overshoot, settled by ~0.6 s.
+function popS(tau, w = 17, z = 0.45) {
+  if (tau <= 0) return 0;
+  const wd = w * Math.sqrt(1 - z * z);
+  return 1 - Math.exp(-z * w * tau) * (Math.cos(wd * tau) + (z * w / wd) * Math.sin(wd * tau));
+}
+function mulberry(a) { return function () { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9%$]+/g, "");
+function wordTime(shot, word, fallback) {
+  const want = norm(word);
+  if (want) for (const w of shot.words || []) { const n = norm(w.w); if (n && (n === want || n.startsWith(want) || (want.startsWith(n) && n.length > 3))) return Math.max(0, w.s - shot.start); }
+  return fallback;
+}
+
+// ---- paper: one flat warm off-white with a fine matte grain, drawn once
+let paperC = null;
+function paper() {
+  if (!paperC) {
+    paperC = document.createElement("canvas"); paperC.width = SW; paperC.height = SH;
+    const x = paperC.getContext("2d"); x.fillStyle = C.paper; x.fillRect(0, 0, SW, SH);
+    const id = x.getImageData(0, 0, SW, SH), d = id.data, r = mulberry(11);
+    for (let i = 0; i < d.length; i += 4) { const n = (r() + r() - 1) * 3.2; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+    x.putImageData(id, 0, 0);
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(paperC, 0, 0);
+}
+
+// ---- skeleton (figure height = 1; angle 0 points down, +π/2 right, π up)
+const GEO = { thigh: 0.215, shin: 0.215, hipH: 0.42, spine: 0.285, sh: 0.065, upper: 0.18, fore: 0.155, headR: 0.112, stance: 0.09 };
+const rest = () => ({ hx: 0, hy: 0, lean: 0, bend: 0, head: 0, la: -0.56, lb: 0.24, ra: 0.56, rb: -0.24, lfx: 0, lfy: 0, rfx: 0, rfy: 0 });
+const dirv = (a) => [Math.sin(a), Math.cos(a)];
+function ik(H, F, L1, L2, side) {
+  let dx = F[0] - H[0], dy = F[1] - H[1], d = Math.hypot(dx, dy); const m = (L1 + L2) * 0.9995;
+  if (d > m) { F = [H[0] + (dx / d) * m, H[1] + (dy / d) * m]; dx = F[0] - H[0]; dy = F[1] - H[1]; d = m; }
+  const a = (L1 * L1 - L2 * L2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+  const px = H[0] + (a * dx) / d, py = H[1] + (a * dy) / d; let nx = -dy / d, ny = dx / d;
+  if (nx * side < 0) { nx = -nx; ny = -ny; }
+  return [[px + nx * h, py + ny * h], F];
+}
+function joints(f, p) {
+  const S = f.S, bx = f.x, gy = f.gy;
+  const Hp = [bx + p.hx * S, gy - (GEO.hipH - p.hy) * S];
+  const sd = dirv(Math.PI - p.lean);
+  const N = [Hp[0] + sd[0] * GEO.spine * S, Hp[1] + sd[1] * GEO.spine * S];
+  const mid = [(Hp[0] + N[0]) / 2, (Hp[1] + N[1]) / 2], perp = [-sd[1], sd[0]];
+  const Cc = [mid[0] + perp[0] * p.bend * S, mid[1] + perp[1] * p.bend * S];
+  const u = 1 - GEO.sh / GEO.spine;
+  const Sh = [(1 - u) * (1 - u) * Hp[0] + 2 * (1 - u) * u * Cc[0] + u * u * N[0], (1 - u) * (1 - u) * Hp[1] + 2 * (1 - u) * u * Cc[1] + u * u * N[1]];
+  const hd = dirv(Math.PI - (p.lean + p.head)), hr = GEO.headR * S;
+  const Hd = [N[0] + hd[0] * hr, N[1] + hd[1] * hr];
+  const arm = (a, b) => { const e = dirv(a), E = [Sh[0] + e[0] * GEO.upper * S, Sh[1] + e[1] * GEO.upper * S]; const w = dirv(a + b); return [E, [E[0] + w[0] * GEO.fore * S, E[1] + w[1] * GEO.fore * S]]; };
+  const footL = [bx + (-GEO.stance + p.lfx) * S, gy - p.lfy * S], footR = [bx + (GEO.stance + p.rfx) * S, gy - p.rfy * S];
+  return { Hp, N, Cc, Sh, Hd, aL: arm(p.la, p.lb), aR: arm(p.ra, p.rb), lL: ik(Hp, footL, GEO.thigh * S, GEO.shin * S, -1), lR: ik(Hp, footR, GEO.thigh * S, GEO.shin * S, 1) };
+}
+function ctrl(A, B, E, k) { const m = [(A[0] + E[0]) / 2, (A[1] + E[1]) / 2]; return [B[0] + (B[0] - m[0]) * k, B[1] + (B[1] - m[1]) * k]; }
+const lineW = (S) => Math.max(3.2, 8 * clamp(Math.sqrt(S / 380), 0.6, 1.05) * (S < 120 ? S / 120 : 1));
+// The even hose: every limb one quadratic curve, one weight; the head a paper disc with an ink ring.
+function figure(f, p) {
+  const S = f.S; if (S < 2) return null;
+  const j = joints(f, p), col = f.col || C.ink, w = lineW(S);
+  g.save(); g.strokeStyle = col; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = w; g.beginPath();
+  for (const [K, F] of [j.lL, j.lR]) { const Q = ctrl(j.Hp, K, F, 0.8); g.moveTo(j.Hp[0], j.Hp[1]); g.quadraticCurveTo(Q[0], Q[1], F[0], F[1]); }
+  g.moveTo(j.Hp[0], j.Hp[1]); g.quadraticCurveTo(j.Cc[0], j.Cc[1], j.N[0], j.N[1]);
+  [j.aL, j.aR].forEach(([El, Hn], i) => { if ((i === 0 && f.noL) || (i === 1 && f.noR)) return; const Q = ctrl(j.Sh, El, Hn, 0.8); g.moveTo(j.Sh[0], j.Sh[1]); g.quadraticCurveTo(Q[0], Q[1], Hn[0], Hn[1]); });
+  g.stroke();
+  g.beginPath(); g.arc(j.Hd[0], j.Hd[1], GEO.headR * S, 0, TAU); g.fillStyle = f.fill || C.paper; g.fill();
+  g.lineWidth = w * 0.95; g.stroke();
+  g.restore();
+  return j;
+}
+
+// ---- poses (blended; arms arrive with a little overshoot)
+const POSES = {
+  rest: {},
+  up: { la: -2.65, lb: 0.25, ra: 2.65, rb: -0.25, hy: -0.01, head: 0 },
+  point: { ra: 1.62, rb: 0.04, lean: 0.03 },
+  pointL: { la: -1.62, lb: -0.04, lean: -0.03 },
+  shrug: { la: -1.05, lb: -1.55, ra: 1.05, rb: 1.55, head: 0.12 },
+  think: { ra: 0.42, rb: 2.45, head: -0.1, lean: -0.02 },
+  wave: { ra: 2.35, rb: 0.55 },
+  slump: { la: -0.2, lb: 0.05, ra: 0.2, rb: -0.05, lean: 0.05, bend: 0.03, head: 0.35, hy: 0.015 },
+  reach: { ra: 1.25, rb: 0.2 },
+  reachL: { la: -1.25, lb: -0.2 },
+};
+const POSE_NAMES = Object.keys(POSES);
+function pose(name) { return Object.assign(rest(), POSES[name] || {}); }
+function blend(a, b, k) { const o = {}; for (const key in a) o[key] = lerp(a[key], b[key] ?? a[key], k); return o; }
+// Pose at local time: starts in `from`, moves to `to` at time `at` (spring), with idle breathing.
+function act(from, to, at, lt, seed) {
+  const k = to && lt >= at ? clamp(popS(lt - at, 13, 0.5), 0, 1.15) : 0;
+  const p = blend(pose(from), pose(to || from), k);
+  p.hy += Math.sin(lt * 2.1 + seed) * 0.004; p.head += Math.sin(lt * 1.3 + seed * 2) * 0.03;
+  p.la += Math.sin(lt * 1.7 + seed) * 0.03; p.ra -= Math.sin(lt * 1.5 + seed * 1.3) * 0.03;
+  return p;
+}
+
+// ---- type: one geometric sans, left-aligned on a margin; it slides up and fades in
+let TXT = null;
+function fontOf(size, w) { return `${w} ${size}px Jost`; }
+function wrap(s, size, w, maxw) {
+  g.font = fontOf(size, w);
+  const out = []; let line = "";
+  for (const word of String(s || "").split(/\s+/).filter(Boolean)) {
+    const tryL = line ? line + " " + word : word;
+    if (g.measureText(tryL).width > maxw && line) { out.push(line); line = word; } else line = tryL;
+  }
+  if (line) out.push(line);
+  return out;
+}
+// Draws a text block; `accent` is a phrase drawn in the accent colour. Returns its height.
+function textBlock(s, x, y, { size = 84, w = 600, col = C.ink, maxw = 800, at = 0, lt = 1e9, accent = "", lh = 1.08, align = "left", track = 0 } = {}) {
+  if (!s || lt < at) return 0;
+  const lines = wrap(s, size, w, maxw);
+  const acc = norm(accent);
+  lines.forEach((l, i) => {
+    const k = eo((lt - at - i * 0.08) / 0.42);
+    if (k <= 0) return;
+    const yy = y + i * size * lh + (1 - k) * 18;
+    g.save(); g.globalAlpha = k; g.font = fontOf(size, w); g.letterSpacing = `${track}px`; g.textBaseline = "alphabetic";
+    let xx = align === "center" ? x - g.measureText(l).width / 2 : x;
+    for (const word of l.split(" ")) {
+      g.fillStyle = acc && acc.includes(norm(word)) && norm(word).length > 1 ? C.sig : col;
+      g.fillText(word, xx, yy); xx += g.measureText(word + " ").width;
+    }
+    g.restore();
+    if (TXT) { const ww = g.measureText(l).width; const x0 = align === "center" ? x - ww / 2 : x; TXT.push({ text: l, x0: x0 * unit, x1: (x0 + ww) * unit, y0: (yy - size) * unit, y1: (yy + size * 0.25) * unit }); }
+  });
+  return lines.length * size * lh;
+}
+function label(s, x, y, lt, at, { size = 22, col = C.mute, align = "center" } = {}) {
+  return textBlock(String(s || "").toUpperCase(), x, y, { size, w: 500, col, maxw: 600, at, lt, align, track: 3 });
+}
+
+// ---- joined hands: one tangent-continuous curve from shoulder to shoulder
+function linkCurve(jA, jB, S, reach, lift = 0) {
+  const A = jA.Sh, B = jB.Sh;
+  const clasp = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2 + 0.17 * S * (1 - 2 * lift)];
+  const d = [(A[0] - B[0]) * 0.28, (A[1] - B[1]) * 0.28];
+  const QA = [clasp[0] + d[0], clasp[1] + d[1]], QB = [clasp[0] - d[0], clasp[1] - d[1]];
+  // Before the clasp each hand travels from its side toward the clasp point.
+  const hangA = [A[0] + 0.1 * S, A[1] + 0.3 * S], hangB = [B[0] - 0.1 * S, B[1] + 0.3 * S];
+  const k = eio(reach);
+  const HA = [lerp(hangA[0], clasp[0], k), lerp(hangA[1], clasp[1], k)], HB = [lerp(hangB[0], clasp[0], k), lerp(hangB[1], clasp[1], k)];
+  const qA = [lerp((A[0] + HA[0]) / 2 + 0.02 * S, QA[0], k), lerp((A[1] + HA[1]) / 2, QA[1], k)];
+  const qB = [lerp((B[0] + HB[0]) / 2 - 0.02 * S, QB[0], k), lerp((B[1] + HB[1]) / 2, QB[1], k)];
+  return { A, B, HA, HB, qA, qB, clasp };
+}
+const qpt = (A, Q, E, t) => { const s = 1 - t; return [s * s * A[0] + 2 * s * t * Q[0] + t * t * E[0], s * s * A[1] + 2 * s * t * Q[1] + t * t * E[1]]; };
+function linkPts(L) {
+  const o = [];
+  for (let i = 0; i <= 16; i++) o.push(qpt(L.A, L.qA, L.HA, i / 16));
+  for (let i = 16; i >= 0; i--) o.push(qpt(L.B, L.qB, L.HB, i / 16));
+  return o;
+}
+function drawLink(L, S, colA = C.ink, colB = C.ink) {
+  g.save(); g.lineCap = "round"; g.lineWidth = lineW(S);
+  g.strokeStyle = colA; g.beginPath(); g.moveTo(L.A[0], L.A[1]); g.quadraticCurveTo(L.qA[0], L.qA[1], L.HA[0], L.HA[1]); g.stroke();
+  g.strokeStyle = colB; g.beginPath(); g.moveTo(L.B[0], L.B[1]); g.quadraticCurveTo(L.qB[0], L.qB[1], L.HB[0], L.HB[1]); g.stroke();
+  g.restore();
+}
+// Strokes a polyline in the accent colour up to `upto` px of its length (liquid in a tube).
+function strokeRun(pts, upto, w) {
+  if (upto <= 0) return;
+  g.save(); g.strokeStyle = C.sig; g.lineWidth = w; g.lineCap = "round"; g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+  let L = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (L + d >= upto) { const k = (upto - L) / d; g.lineTo(lerp(pts[i - 1][0], pts[i][0], k), lerp(pts[i - 1][1], pts[i][1], k)); break; }
+    g.lineTo(pts[i][0], pts[i][1]); L += d;
+  }
+  g.stroke(); g.restore();
+}
+const polyLen = (P) => { let L = 0; for (let i = 1; i < P.length; i++) L += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); return L; };
+function ground(x0, x1, y, lt, at = 0) {
+  const k = eo((lt - at) / 0.5);
+  g.save(); g.strokeStyle = C.tint; g.lineWidth = 3; g.lineCap = "round"; g.beginPath(); g.moveTo(x0, y); g.lineTo(lerp(x0, x1, k), y); g.stroke(); g.restore();
+}
+
+// ---- layout regions
+// Landscape: text in a left column (side moves) or across the top (wide moves).
+// Portrait: text at the top under the safe line, the stage under it, captions below.
+const M = portrait ? 90 : 124;
+const TOP = portrait ? VH * P.safeTop + 70 : 150;
+function regions(wide) {
+  if (portrait) return { tx: M, ty: TOP + 90, tw: VW - 2 * M, stage: { x0: 90, x1: VW - 90, gy: 1270 }, title: 96 };
+  return wide ? { tx: M, ty: TOP + 40, tw: 1500, stage: { x0: 220, x1: 1700, gy: 840 }, title: 70 }
+    : { tx: M, ty: 380, tw: 760, stage: { x0: 1000, x1: 1760, gy: 860 }, title: 84 };
+}
+
+// ---- moves
+const WIDE = new Set(["chain", "ripple", "crowd", "letgo", "bars"]);
+const MOVES = {
+  // One big statement, one line of meaning; one or two people react on the word.
+  statement(s, lt, R) {
+    // Three compositions, alternated, so runs of statements don't look alike:
+    // 0 type left / people right, 1 mirrored with a walk-in, 2 a big headline over a small person.
+    const v = s.index % 3, n = clamp(s.people | 0 || 1, 1, 2);
+    let S = portrait ? 560 : 400, cx = (R.stage.x0 + R.stage.x1) / 2, R2 = R;
+    if (v === 1 && !portrait) { R2 = Object.assign({}, R, { tx: 1000, tw: 780 }); cx = 520; }
+    if (v === 2) { S = portrait ? 420 : 300; R2 = Object.assign({}, R, portrait ? { title: 120 } : { ty: 300, tw: 1500, title: 120 }); cx = portrait ? VW / 2 : 1500; }
+    for (let i = 0; i < n; i++) {
+      let x = n === 1 ? cx : cx + (i - 0.5) * S * 0.75;
+      if (v === 1) x += (1 - eo((lt - i * 0.1) / 0.7)) * (portrait ? -700 : -900);
+      const k = v === 1 ? 1 : popS(lt - 0.05 - i * 0.12);
+      const p = act("rest", s.react ? (i === 1 ? s.react2 || s.react : s.react) : null, s.at + i * 0.15, lt, i + s.index);
+      if (v === 1 && lt < 0.7 + i * 0.1) { const ph = lt * 9; p.la += Math.sin(ph) * 0.4; p.ra -= Math.sin(ph) * 0.4; p.lfx = Math.sin(ph) * 0.06; p.rfx = -Math.sin(ph) * 0.06; p.lfy = Math.max(0, Math.cos(ph)) * 0.04; p.rfy = Math.max(0, -Math.cos(ph)) * 0.04; }
+      figure({ x, gy: R.stage.gy, S: S * k, col: s.accentPerson === i ? C.sig : C.ink }, p);
+    }
+    textAt(s, lt, R2);
+  },
+  // A big number counts up; a person points at it.
+  number(s, lt, R) {
+    const S = portrait ? 540 : 380;
+    const fx = portrait ? VW * 0.68 : (R.stage.x0 + R.stage.x1) / 2 + 120;
+    figure({ x: fx, gy: R.stage.gy, S: S * popS(lt - 0.05) }, act("rest", portrait ? "pointL" : "pointL", s.at, lt, s.index));
+    const v = numberOf(s.value), from = numberOf(s.from) || 0;
+    const k = eo((lt - s.at) / Math.max(0.5, Math.min(1.4, (s.len - s.at) * 0.6)));
+    const dec = String(s.value ?? "").includes(".") ? Math.min(2, (String(s.value).split(".")[1] || "").replace(/\D/g, "").length) : 0;
+    const shown = lt < s.at ? "" : (s.prefix || "") + compact(lerp(from, v, k), dec) + (s.suffix ? (/^[a-z]/i.test(s.suffix) && s.suffix.length > 1 ? " " : "") + s.suffix : "");
+    let size = portrait ? 190 : 170;
+    g.font = fontOf(size, 600); const full = (s.prefix || "") + compact(v, dec) + (s.suffix ? " " + s.suffix : "");
+    size = Math.min(size, size * R.tw / Math.max(1, g.measureText(full).width));
+    const ty = portrait ? R.ty + size : R.ty;
+    if (shown) {
+      g.save(); const k2 = eo((lt - s.at) / 0.4); g.globalAlpha = k2; g.font = fontOf(size, 600); g.fillStyle = s.accent === false ? C.ink : C.sig;
+      g.fillText(shown, R.tx, ty + (1 - k2) * 30); g.restore();
+      if (TXT) TXT.push({ text: shown, x0: R.tx * unit, x1: (R.tx + g.measureText(shown).width) * unit, y0: (ty - size) * unit, y1: ty * unit });
+    }
+    textBlock(s.text, R.tx, ty + (portrait ? 110 : 100), { size: portrait ? 56 : 50, w: 500, maxw: R.tw, at: Math.min(0.15, s.at), lt, accent: s.accentWord });
+  },
+  // Two people reach and join hands; the accent runs through the joined arms.
+  join(s, lt, R) {
+    const S = portrait ? 540 : 380, cx = (R.stage.x0 + R.stage.x1) / 2, gap = S * 0.62;
+    const tug = lt > s.at + 0.55 ? Math.sin((lt - s.at - 0.55) * 14) * Math.exp(-(lt - s.at - 0.55) * 6) * 0.04 : 0;
+    const reach = seg(lt, s.at, s.at + 0.55);
+    const A = { x: cx - gap / 2 + tug * S, gy: R.stage.gy, S: S * popS(lt - 0.05), noR: true };
+    const B = { x: cx + gap / 2 - tug * S, gy: R.stage.gy, S: S * popS(lt - 0.18), noL: true };
+    const jA = figure(A, act("rest", null, 0, lt, 1)), jB = figure(B, act("rest", null, 0, lt, 2));
+    if (jA && jB) {
+      const L = linkCurve(jA, jB, S, reach); drawLink(L, S);
+      if (s.accent !== false && lt > s.at + 0.6) { const pts = linkPts(L); strokeRun(pts, polyLen(pts) * eo((lt - s.at - 0.6) / 0.5), lineW(S)); }
+    }
+    label(s.a, A.x, R.stage.gy + 52, lt, 0.3); label(s.b, B.x, R.stage.gy + 52, lt, 0.4);
+    textAt(s, lt, R);
+  },
+  // People pop up between two ends and join one by one; then the accent runs end to end.
+  chain(s, lt, R) {
+    const mids = clamp(Math.round(numberOf(s.count) || 4), 1, portrait ? 5 : 8), n = mids + 2;
+    const x0 = R.stage.x0 + 40, x1 = R.stage.x1 - 40, dx = (x1 - x0) / (n - 1), S = Math.min(portrait ? 300 : 330, dx * 1.55);
+    const step = Math.min(0.32, Math.max(0.12, (s.len - s.at - 0.9) / mids));
+    const appear = (i) => (i === 0 || i === n - 1 ? 0.05 * i / n : s.at + (i - 1) * step);
+    ground(x0 - 60, x1 + 60, R.stage.gy + 3, lt);
+    const J = [];
+    for (let i = 0; i < n; i++) {
+      const end = i === 0 || i === n - 1;
+      J.push(figure({ x: x0 + i * dx, gy: R.stage.gy, S: S * popS(lt - appear(i)), noL: i > 0 && lt > appear(i), noR: i < n - 1 && lt > appear(i + 1), col: end ? C.sig : C.ink },
+        act("rest", null, 0, lt, i)));
+    }
+    const all = [];
+    for (let i = 0; i < n - 1; i++) {
+      if (!J[i] || !J[i + 1] || lt <= appear(i + 1)) continue;
+      const L = linkCurve(J[i], J[i + 1], S, seg(lt, appear(i + 1) + 0.05, appear(i + 1) + 0.3)); drawLink(L, S);
+      all.push(...linkPts(L));
+    }
+    const done = appear(n - 2) + 0.45;
+    if (lt > done && all.length) strokeRun(all, polyLen(all) * eo((lt - done) / 0.9), lineW(S));
+    label(s.from, x0, R.stage.gy + 52, lt, 0.2); label(s.to, x1, R.stage.gy + 52, lt, 0.3);
+    if (lt > s.at) {
+      const c = Math.min(mids, Math.floor((lt - s.at) / step) + 1);
+      label(`${c} ${s.unit || (c === 1 ? "step" : "steps")}`, (x0 + x1) / 2, R.stage.gy - S * 1.08 - 24, lt, s.at, { size: 30, col: C.ink });
+    }
+    textAt(s, lt, R);
+  },
+  // A row on a line; one changes and a pulse runs along the line; each reacts as it passes.
+  ripple(s, lt, R) {
+    const n = clamp(numberOf(s.count) || 7, 4, portrait ? 6 : 9), src = clamp(s.source | 0, 0, n - 1);
+    const x0 = R.stage.x0 + 40, x1 = R.stage.x1 - 40, dx = (x1 - x0) / (n - 1), S = Math.min(portrait ? 280 : 320, dx * 1.5);
+    const speed = (x1 - x0) / Math.max(0.8, Math.min(1.6, s.len - s.at - 0.6));
+    ground(x0 - 60, x1 + 60, R.stage.gy + 3, lt);
+    const front = lt > s.at + 0.3 ? (lt - s.at - 0.3) * speed : -1;
+    const sx = x0 + src * dx;
+    if (front > 0) {
+      g.save(); g.strokeStyle = C.sig; g.lineWidth = 5; g.lineCap = "round"; g.beginPath();
+      g.moveTo(Math.max(x0 - 60, sx - front), R.stage.gy + 3); g.lineTo(Math.min(x1 + 60, sx + front), R.stage.gy + 3); g.stroke(); g.restore();
+    }
+    for (let i = 0; i < n; i++) {
+      const x = x0 + i * dx, hit = s.at + 0.3 + Math.abs(x - sx) / speed, isSrc = i === src;
+      const jump = isSrc ? 0 : lt > hit ? Math.max(0, Math.sin(clamp((lt - hit) / 0.38) * Math.PI)) * 0.12 * S : 0;
+      const p = act("rest", isSrc ? (s.react || "up") : lt > hit ? (x < sx ? "pointL" : "shrug") : null, isSrc ? s.at : hit, lt, i);
+      figure({ x, gy: R.stage.gy - jump, S: S * popS(lt - 0.04 * i), col: isSrc && lt > s.at ? C.sig : C.ink }, p);
+    }
+    textAt(s, lt, R);
+  },
+  // A crowd; some light up in the accent.
+  crowd(s, lt, R) {
+    const total = clamp(numberOf(s.count) || 40, 6, portrait ? 48 : 80), hi = clamp(numberOf(s.highlight) || 1, 0, total);
+    const cols = portrait ? Math.min(8, Math.ceil(Math.sqrt(total * 0.9))) : Math.min(16, Math.ceil(Math.sqrt(total * 2.2)));
+    const rows = Math.ceil(total / cols);
+    const w = R.stage.x1 - R.stage.x0, dx = w / Math.max(1, cols - 1 || 1), S = Math.min(dx * 1.2, (portrait ? 660 : 520) / rows / 1.12, 260);
+    const top = R.stage.gy - (rows - 1) * S * 1.12;
+    const r = mulberry(7 + s.index), chosen = new Set();
+    while (chosen.size < hi) chosen.add(Math.floor(r() * total));
+    for (let i = 0; i < total; i++) {
+      const row = Math.floor(i / cols), col = i % cols;
+      const x = R.stage.x0 + col * dx + (row % 2 ? dx * 0.25 : -dx * 0.25) + dx * 0.25, gy = top + row * S * 1.12;
+      const appear = 0.05 + (row * cols + col) * Math.min(0.02, 0.5 / total);
+      const lit = chosen.has(i) && lt > s.at + 0.1 * [...chosen].indexOf(i);
+      figure({ x, gy, S: S * popS(lt - appear), col: lit ? C.sig : C.ink, fill: lit ? C.soft : C.paper }, act("rest", lit ? "up" : null, s.at, lt, i));
+    }
+    textAt(s, lt, R);
+  },
+  // A row holding hands; one lets go and the line breaks there.
+  letgo(s, lt, R) {
+    const n = clamp(numberOf(s.count) || 6, 3, portrait ? 5 : 8), br = clamp((s.break ?? Math.floor(n / 2) - 1) | 0, 0, n - 2);
+    const x0 = R.stage.x0 + 40, x1 = R.stage.x1 - 40, dx = (x1 - x0) / (n - 1), S = Math.min(portrait ? 300 : 320, dx * 1.5);
+    ground(x0 - 60, x1 + 60, R.stage.gy + 3, lt);
+    const J = [], released = lt > s.at;
+    for (let i = 0; i < n; i++) {
+      const after = released && i > br;
+      J.push(figure({ x: x0 + i * dx + (released && i === br + 1 ? eo((lt - s.at) / 0.6) * 30 : 0), gy: R.stage.gy, S: S * popS(lt - 0.03 * i),
+        noL: i > 0 && !(released && i === br + 1), noR: i < n - 1 && !(released && i === br) },
+        act("rest", released && (i === br || i === br + 1) ? "slump" : null, s.at + 0.2, lt, i)));
+    }
+    const left = [], right = [];
+    for (let i = 0; i < n - 1; i++) {
+      if (released && i === br) continue;
+      const L = linkCurve(J[i], J[i + 1], S, 1); const greyed = released && i > br;
+      drawLink(L, S, greyed ? C.mute : C.ink, greyed ? C.mute : C.ink);
+      (i < br ? left : right).push(...linkPts(L));
+    }
+    // The accent ran the whole way; after the break only the part before it stays lit.
+    if (left.length) strokeRun(left, polyLen(left) * eo(lt / 0.8), lineW(S));
+    if (right.length && !released) strokeRun(right, polyLen(right) * eo((lt - 0.4) / 0.8), lineW(S));
+    textAt(s, lt, R);
+  },
+  // Rows of joined people as a bar chart: each row's length is the value.
+  bars(s, lt, R) {
+    const items = (Array.isArray(s.items) ? s.items : []).slice(0, portrait ? 3 : 4);
+    if (!items.length) return MOVES.statement(s, lt, R);
+    const maxV = Math.max(...items.map((it) => numberOf(it.value) || 0), 1);
+    const per = portrait ? 5 : 9, labelW = portrait ? 0 : 280;
+    const x0 = R.stage.x0 + labelW + 40, x1 = R.stage.x1 - 140, rowH = portrait ? 230 : Math.min(200, 600 / items.length);
+    const S = Math.min(rowH * 0.85, (x1 - x0) / per * 1.5);
+    const gy0 = R.stage.gy - (items.length - 1) * rowH;
+    items.forEach((it, r) => {
+      const gy = gy0 + r * rowH, t0 = s.at + r * 0.35, v = numberOf(it.value) || 0;
+      const count = Math.max(1, Math.round((v / maxV) * per)), dx = (x1 - x0) / (per - 1 || 1);
+      const J = [];
+      for (let i = 0; i < count; i++) {
+        J.push(figure({ x: x0 + i * dx, gy, S: S * popS(lt - t0 - i * 0.05), noL: i > 0, noR: i < count - 1, col: r === (s.accentRow ?? -1) ? C.sig : C.ink }, act("rest", null, 0, lt, i + r * 9)));
+      }
+      for (let i = 0; i < count - 1; i++) if (J[i] && J[i + 1] && lt > t0 + i * 0.05 + 0.2) drawLink(linkCurve(J[i], J[i + 1], S, 1), S, r === (s.accentRow ?? -1) ? C.sig : C.ink, r === (s.accentRow ?? -1) ? C.sig : C.ink);
+      if (portrait) textBlock(`${it.label || ""}  ·  ${it.value ?? ""}`, x0 - S * 0.2, gy - S * 1.08, { size: 40, w: 600, at: t0, lt, maxw: 900 });
+      else { textBlock(String(it.label || ""), R.stage.x0 - 60, gy - S * 0.35, { size: 40, w: 600, at: t0, lt, maxw: labelW }); textBlock(String(it.value ?? ""), x0 + (count - 1) * dx + S * 0.45, gy - S * 0.35, { size: 52, w: 600, col: C.sig, at: t0 + 0.3, lt, maxw: 300 }); }
+    });
+    textAt(s, lt, R);
+  },
+  // You in the middle; a ring of people closes around you, hand in hand.
+  rings(s, lt, R) {
+    const n = clamp(numberOf(s.count) || 12, 6, 16);
+    const cx = portrait ? VW / 2 : (R.stage.x0 + R.stage.x1) / 2, S = portrait ? 140 : 140, Rr = portrait ? 240 : 270, cy = portrait ? R.ty + 2 * R.title + Rr + S + 40 : R.stage.gy - Rr - S - 20;
+    figure({ x: cx, gy: cy + S * 0.5, S: S * 1.2 * popS(lt - 0.05), col: C.sig, fill: C.soft }, act("rest", "wave", s.at, lt, 0));
+    const J = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU - Math.PI / 2, x = cx + Math.cos(a) * Rr, y = cy + Math.sin(a) * Rr;
+      const t0 = s.at + i * Math.min(0.12, 1.2 / n);
+      g.save(); g.translate(x, y); g.rotate(a + Math.PI / 2);
+      // Feet on the circle, head outward: draw the figure standing on its local ground.
+      J.push(figure({ x: 0, gy: 0, S: S * popS(lt - t0) }, act("rest", null, 0, lt, i)));
+      g.restore();
+    }
+    g.save(); g.strokeStyle = C.tint; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, Rr, 0, TAU * eo((lt - s.at) / 1.2)); g.stroke(); g.restore();
+    if (s.label) label(s.label, cx, cy + Rr + S + 70, lt, s.at + 0.8, { size: 30, col: C.ink });
+    textAt(s, lt, R);
+  },
+};
+function textAt(s, lt, R) {
+  const h = textBlock(s.text, R.tx, R.ty, { size: R.title, w: 600, maxw: R.tw, at: Math.min(0.15, s.at), lt, accent: s.accentWord });
+  if (s.sub) textBlock(s.sub, R.tx, R.ty + h + (portrait ? 10 : 6), { size: portrait ? 44 : 38, w: 400, col: C.mute, maxw: R.tw, at: Math.min(0.5, s.at + 0.3), lt });
+}
+const numberOf = (v) => Number(String(v ?? "").replace(/[^0-9.\-]/g, "")) || 0;
+function compact(v, dec) {
+  for (const [n, u] of [[1e12, "T"], [1e9, "B"], [1e6, "M"]]) if (Math.abs(v) >= n) { const x = v / n; return (Number.isInteger(Math.round(x * 10) / 10) && x % 1 < 0.05 ? Math.round(x).toString() : x.toFixed(1)) + u; }
+  return v.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+}
+
+// ---- shots
+function prepare(raw, index) {
+  const s = Object.assign({}, raw);
+  s.index = index; s.len = Math.max(0.3, s.end - s.start);
+  s.move = MOVES[s.move] ? s.move : (numberOf(s.value) ? "number" : "statement");
+  s.react = POSE_NAMES.includes(s.react) ? s.react : (s.move === "statement" ? ["up", "point", "shrug", "think", "wave"][index % 5] : null);
+  s.at = Math.max(0.12, Math.min(s.len - 0.9, wordTime(s, s.word, Math.min(0.5, s.len * 0.25))));
+  s.text = String(s.text || "").slice(0, 90);
+  return s;
+}
+// The planner's on-screen line is "headline"; "text" from the host is the narration.
+const shots = (P.shots.length ? P.shots : [{ start: 0, end: P.duration, text: "", words: [] }]).map((r, i) => prepare(Object.assign({}, r, { text: r.headline ?? "" }), i));
+const SFX = { statement: "pop", number: "tick", join: "pop", chain: "tick", ripple: "rise", crowd: "pop", letgo: "thump", bars: "tick", rings: "rise" };
+window.EV = shots.map((s) => ({ t: s.start + s.at, sfx: SFX[s.move] || "pop", gain: -16 }));
+function shotAt(t) { let lo = 0, hi = shots.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (shots[m].start <= t) lo = m; else hi = m - 1; } return shots[lo]; }
+
+function render(t) {
+  const s = shotAt(t), lt = t - s.start, R = regions(WIDE.has(s.move) && !portrait ? true : WIDE.has(s.move));
+  paper();
+  // A slow push toward the stage; the type stays put.
+  const z = 1 + 0.035 * eio(lt / s.len), fx = (R.stage.x0 + R.stage.x1) / 2, fy = R.stage.gy - 200;
+  g.setTransform(unit * z, 0, 0, unit * z, unit * (fx - fx * z), unit * (fy - fy * z));
+  MOVES[s.move](s, lt, R);
+  // Fade in at the very start, out at the very end.
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const a = Math.max(1 - t / 0.35, (t - (P.duration - 0.45)) / 0.45);
+  if (a > 0) { g.globalAlpha = clamp(a); g.fillStyle = C.paper; g.fillRect(0, 0, SW, SH); g.globalAlpha = 1; }
+  window.__frameKey = null;
+}
+// Type sits in screen space (it never moves with the camera).
+const _textBlock = textBlock;
+textBlock = function (s, x, y, o) {
+  const m = g.getTransform(); g.setTransform(unit, 0, 0, unit, 0, 0);
+  const h = _textBlock(s, x, y, o); g.setTransform(m); return h;
+};
+window.TEXTS = (t) => { TXT = []; render(t); const o = TXT; TXT = null; return o.map((b, i) => Object.assign({ id: `${t.toFixed(2)}-${i}` }, b)); };
+window.DUR = P.duration;
+window.render = render;
+document.fonts.load('600 40px "Jost"').then(() => document.fonts.load('400 40px "Jost"')).then(() => { window.READY = true; });
+</script>
+</body></html>

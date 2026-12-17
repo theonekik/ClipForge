@@ -44,6 +44,8 @@
     if (i !== shown) {
       shown = i;
       line.innerHTML = "";
+      // An empty line would still show the clean panel as a small pill.
+      line.style.visibility = i >= 0 ? "visible" : "hidden";
       if (i >= 0) {
         for (const w of p.cues[i].words) {
           const span = document.createElement("span");
