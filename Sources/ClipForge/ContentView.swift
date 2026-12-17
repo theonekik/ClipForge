@@ -28,6 +28,7 @@ struct ContentView: View {
         .navigationSubtitle(subtitle)
         .toolbar { toolbar }
         .sheet(isPresented: $model.showNewVideo) { NewVideoView(model: model) }
+        .sheet(isPresented: $model.showLooks) { LooksSheet(model: model) }
         .alert("ClipForge", isPresented: Binding(get: { model.errorMessage != nil },
                                                   set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") { model.errorMessage = nil }
@@ -87,6 +88,10 @@ struct ContentView: View {
             }
             }
 
+            if model.project.kind == .faceless {
+                Button { model.showLooks = true } label: { Label("Look", systemImage: "paintpalette") }
+                    .help("Change the look, or make a new one in Studio")
+            }
             ActivityButton(activity: model.activity)
             if model.project.kind == .faceless {
                 Button { model.exportFaceless() } label: { Label("Export", systemImage: "square.and.arrow.up") }

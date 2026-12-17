@@ -373,3 +373,50 @@ extension AppModel {
 extension JSONValue {
     var array: [JSONValue]? { if case .array(let a) = self { return a } else { return nil } }
 }
+
+// MARK: - Looks and Studio
+
+extension AppModel {
+    /// Switches this video to another look and redraws every shot for it.
+    func useLook(_ id: String) {
+        guard var plan = project.faceless, plan.look != id, let look = looks?.look(id) else { return }
+        plan.look = id
+        if let m = look.music, plan.sound.music?.hasPrefix("bed:") ?? true { plan.sound.music = "bed:" + m }
+        // Fields belong to the old look; keep only what every look shares.
+        for i in plan.shots.indices where plan.shots[i].template == nil {
+            plan.shots[i].params = plan.shots[i].params.filter { $0.key == "text" }
+        }
+        ShotFiller.fill(&plan, look: look)
+        project.faceless = plan
+        redesign()
+    }
+
+    /// Has Claude Code make a new look from a Studio style, in the background.
+    func makeStudioLook(_ style: Studio.Style, useIt: Bool) {
+        guard let root = looks?.root else { return }
+        let id = Studio.newLookID(for: style, taken: Set(looks?.looks.map(\.id) ?? []))
+        // Sample params from this video if it has a voice, so the check uses real narration.
+        var sample: [String: JSONValue] = [:]
+        if let plan = project.faceless, plan.voiceTrack != nil, let look = currentLook, let looks, let catalog, let package {
+            sample = Studio.neutralSample(FacelessExporter(package: package, templates: catalog, looks: looks)
+                .filmParams(plan: plan, project: project, look: look, aspect: .landscape16x9,
+                            format: AspectPreset.landscape16x9.format(fps: 30)))
+        }
+        activity.run("New look: \(style.name)") { [weak self] job in
+            if !Studio.isSetUp {
+                try await Studio.setUp { s in await MainActor.run { job.detail = s } }
+            }
+            guard !sample.isEmpty else { throw Studio.StudioError.failed("Open a faceless video with a voice first; Studio tests the look with it.") }
+            let r = try await Studio.makeLook(style: style, id: id, builtInLooks: root, sample: sample) { s in
+                await MainActor.run { job.detail = s }
+            }
+            guard let self else { return }
+            self.looks = LookCatalog(root: root)
+            if !r.problems.isEmpty {
+                throw Studio.StudioError.failed(r.problems.prefix(3).joined(separator: "; "))
+            }
+            job.result = r.folder.appendingPathComponent("poster.png")
+            if useIt { self.useLook(r.lookID) }
+        }
+    }
+}

@@ -280,6 +280,11 @@ public struct LookCatalog: Sendable {
     public static let defaultLookID = "cutout-tale"
     public var defaultLook: Look? { look(Self.defaultLookID) ?? looks.first }
     public func folder(_ id: String) -> URL { folders[id] ?? root.appendingPathComponent(id) }
+    /// The look's card picture, if it has one.
+    public func poster(_ id: String) -> URL? {
+        ["poster.png", "poster.jpg"].map { folder(id).appendingPathComponent($0) }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+    }
     /// The folder a look's page is served from (its looks folder's parent), so
     /// `/Looks/<id>/…` and relative paths both resolve.
     public func servedRoot(_ id: String) -> URL { folder(id).deletingLastPathComponent().deletingLastPathComponent() }

@@ -91,6 +91,17 @@ public enum Studio {
         return out.sorted { ($0.category, $0.name) < ($1.category, $1.name) }
     }
 
+    /// A free look id for a style ("studio-art-deco", "studio-art-deco-2", …).
+    public static func newLookID(for style: Style, taken: Set<String>) -> String {
+        let base = "studio-" + (style.id.split(separator: "/").last.map(String.init) ?? "look")
+            .lowercased().replacingOccurrences(of: "_", with: "-")
+        var id = base, n = 2
+        while taken.contains(id) || FileManager.default.fileExists(atPath: LookCatalog.userRoot.appendingPathComponent(id).path) {
+            id = "\(base)-\(n)"; n += 1
+        }
+        return id
+    }
+
     static func frontMatter(_ text: String, _ key: String) -> String? {
         guard text.hasPrefix("---") else { return nil }
         for line in text.components(separatedBy: "\n").dropFirst() {
@@ -195,7 +206,14 @@ public enum Studio {
             await status("Checking the look in both shapes")
             let check = try await Self.check(folder: dir, id: id)
             problems = check.problems
-            if problems.isEmpty { return Result(lookID: id, folder: dir, stills: check.stills, problems: []) }
+            if problems.isEmpty {
+                // The look's card picture in the app.
+                if let still = check.stills.first(where: { $0.lastPathComponent == "16x9-1.png" }) ?? check.stills.first {
+                    let poster = dir.appendingPathComponent("poster.png")
+                    try? fm.removeItem(at: poster); try? fm.copyItem(at: still, to: poster)
+                }
+                return Result(lookID: id, folder: dir, stills: check.stills, problems: [])
+            }
         }
         return Result(lookID: id, folder: dir, stills: [], problems: problems)
     }

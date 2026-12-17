@@ -46,6 +46,7 @@ final class AppModel {
     /// Background work: building, designing, exporting. Shown in Activity.
     let activity = Activity()
     let thumbs = ShotThumbnails()
+    var showLooks = false
 
     private var saveTask: Task<Void, Never>?
     private var exportTask: Task<Void, Never>?
