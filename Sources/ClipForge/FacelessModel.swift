@@ -205,6 +205,40 @@ extension AppModel {
         }
     }
 
+    // MARK: Shorts
+
+    var shortMoments: [ShortsMaker.Moment] {
+        guard let plan = project.faceless, plan.voiceIsCurrent, plan.duration > 70 else { return [] }
+        return ShortsMaker().moments(in: plan, count: 3)
+    }
+
+    /// Makes a 9:16 Short from a moment (same voice, new shots), designs and
+    /// exports it in the background. The long video stays open.
+    func makeShort(_ m: ShortsMaker.Moment, open: Bool = false) {
+        guard let package, let catalog, let looks, let look = currentLook else { return }
+        saveNow()
+        let project = self.project, settings = self.settings
+        activity.run("Short: \(ShortsMaker.title(for: m, long: project.title))") { [weak self] job in
+            job.detail = "Cutting the voice"
+            let url = Self.newProjectURL(title: ShortsMaker.title(for: m, long: project.title))
+            var (pkg, short) = try ShortsMaker().makeShort(from: project, package: package, moment: m, look: look, into: url)
+            if var p = short.faceless {
+                do {
+                    _ = try await ShotDesigner(look: look, templates: catalog, settings: settings)
+                        .design(&p, title: short.title) { s in await MainActor.run { job.detail = s } }
+                    short.faceless = p
+                    try pkg.save(short)
+                } catch { job.detail = "Shots kept simple: \(error)" }
+            }
+            job.detail = "Exporting 9:16"
+            let out = try await FacelessExporter(package: pkg, templates: catalog, looks: looks)
+                .export(short, aspect: .portrait9x16) { p in job.fraction = p.fraction; job.detail = "9:16: \(p.message)" }
+            job.result = out
+            NSDocumentController.shared.noteNewRecentDocumentURL(pkg.url)
+            if open { self?.open(pkg.url) }
+        }
+    }
+
     /// Exports already written for the current project, by shape.
     var facelessExports: [(aspect: AspectPreset, url: URL, date: Date)] {
         guard let package else { return [] }
@@ -278,6 +312,38 @@ extension AppModel {
             let share = Double(plain.count) / Double(plan.shots.count)
             out.append(share < 0.3 ? Check(level: .ok, text: "\(plan.shots.count - plain.count) of \(plan.shots.count) shots have a pop-in")
                        : Check(level: .warn, text: "\(plain.count) of \(plan.shots.count) shots have no pop-in", shot: plain.first.map { plan.shots[$0].id }))
+        }
+        // Pop-ins that repeat an earlier one word for word.
+        var seen: [String: Int] = [:]
+        for (i, shot) in plan.shots.enumerated() {
+            for o in shot.params["overlays"]?.array ?? [] {
+                guard case .object(let d) = o, let text = d["text"]?.string?.lowercased(), text.count > 3 else { continue }
+                if let first = seen[text] {
+                    out.append(Check(level: .warn, text: "Shot \(i + 1) repeats \"\(text)\" from shot \(first + 1)", shot: shot.id))
+                } else { seen[text] = i }
+                // A pop-in pinned to a word that isn't said in its shot appears at the wrong moment.
+                if let w = d["word"]?.string?.lowercased(), !w.isEmpty {
+                    let said = plan.words(of: i).map { $0.text.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+                    if !said.contains(where: { $0 == w || $0.hasPrefix(w) }) {
+                        out.append(Check(level: .warn, text: "Shot \(i + 1): \"\(d["text"]?.string ?? w)\" waits for \"\(w)\", which isn't said there", shot: shot.id))
+                    }
+                }
+            }
+        }
+        // Long silences lose viewers.
+        if let words = plan.voiceTrack?.words {
+            for k in 1..<max(1, words.count) where words[k].start - words[k - 1].end > 1.6 && words[k].paragraph == words[k - 1].paragraph {
+                let gap = words[k].start - words[k - 1].end
+                let shot = plan.shots.lastIndex { $0.firstWord <= k }.map { plan.shots[$0].id }
+                out.append(Check(level: .warn, text: String(format: "%.1f s pause before \"%@\" at %@", gap, words[k].text, clock(words[k].start)), shot: shot))
+            }
+        }
+        if project.exportFormats == [.portrait9x16], plan.duration > 60 {
+            out.append(Check(level: .warn, text: String(format: "A Short over a minute (%@) may not count as a Short", clock(plan.duration))))
+        }
+        if let first = plan.voiceTrack?.words.prefix(while: { !$0.text.hasSuffix(".") && !$0.text.hasSuffix("?") && !$0.text.hasSuffix("!") }),
+           first.count > 18 {
+            out.append(Check(level: .warn, text: "The first sentence runs \(first.count + 1) words; a hook lands harder under 15", shot: plan.shots.first?.id))
         }
         for (i, t) in timings.enumerated() where t.end - t.start > 9 {
             out.append(Check(level: .warn, text: String(format: "Shot %d holds %.0f s", i + 1, t.end - t.start), shot: plan.shots[i].id))

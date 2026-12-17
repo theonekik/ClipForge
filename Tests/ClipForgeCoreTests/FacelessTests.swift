@@ -88,3 +88,24 @@ let sample = [
     #expect(ShotFiller.firstNumber(["$1,200", "a", "year"])?.prefix == "$")
     #expect(ShotFiller.firstNumber(["In", "1967,"]) == nil)
 }
+
+@Test func popInsArePinnedToWordsInTheirShot() {
+    let overlays: JSONValue = .array([
+        .object(["kind": .string("bigword"), "text": .string("Fruit fly"), "word": .string("flies")]),
+        .object(["kind": .string("tag"), "text": .string("Zebrafish"), "word": .string("zebrafish")]),
+        .object(["kind": .string("stamp"), "text": .string("Nope"), "word": .string("banana")]),
+    ])
+    guard case .array(let out) = ShotDesigner.pinWords(overlays, said: ["Zebrafish", "sleep.", "Even", "fruit", "flies."]) else {
+        Issue.record("not an array"); return
+    }
+    func word(_ v: JSONValue) -> String? { if case .object(let d) = v { return d["word"]?.string } else { return nil } }
+    #expect(word(out[0]) == "flies")
+    #expect(word(out[1]) == "zebrafish")
+    #expect(word(out[2]) == nil)
+}
+
+@Test func shortsReuseWholeParagraphsUnderAMinute() {
+    let maker = ShortsMaker()
+    #expect(maker.score("Why do we sleep?", text: "Why do we sleep?", duration: 40, chapterStart: true)
+            > maker.score("And then it stopped.", text: "And then it stopped.", duration: 40, chapterStart: false))
+}

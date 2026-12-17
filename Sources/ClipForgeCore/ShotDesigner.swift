@@ -61,10 +61,20 @@ public struct ShotDesigner: Sendable {
             \(lines.joined(separator: "\n"))
             """
             let reply = try? await ask(client, system: systemPrompt(first: batch.first == 0), user: user, count: batch.count)
-            guard let designed = reply else {
+            guard var designed = reply else {
                 report.kept += batch.count
                 report.notes.append("shots \(batch.first! + 1)–\(batch.last! + 1): no usable reply")
                 continue
+            }
+            // Smaller models sometimes slip a line and design shot n from line
+            // n−1. The pop-ins say which line they meant: re-align when most
+            // of them fit a neighbouring shot better.
+            let shift = Self.bestShift(designed, plan: plan, batch: batch)
+            if shift != 0 {
+                var moved: [Int: [String: JSONValue]] = [:]
+                for (n, f) in designed { moved[n - shift] = f }
+                designed = moved
+                report.notes.append("shots \(batch.first! + 1)–\(batch.last! + 1): re-aligned by \(shift)")
             }
             for i in batch {
                 guard let fields = designed[i + 1], let cleaned = validate(fields) else { report.kept += 1; continue }
@@ -73,6 +83,7 @@ public struct ShotDesigner: Sendable {
                     plan.shots[i].params = cleaned.params
                 } else {
                     var p = cleaned.params
+                    p["overlays"] = p["overlays"].map { Self.pinWords($0, said: plan.words(of: i).map(\.text)) }
                     p["text"] = plan.shots[i].params["text"]
                     plan.shots[i].params = p
                 }
@@ -144,6 +155,49 @@ public struct ShotDesigner: Sendable {
             out[Int(n)] = o
         }
         return out
+    }
+
+    /// Points each pop-in at a word said in its shot: the one it names, else
+    /// the said word sharing most with its text, else none (it pops early).
+    static func pinWords(_ overlays: JSONValue, said: [String]) -> JSONValue {
+        guard case .array(let list) = overlays else { return overlays }
+        let clean = said.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+        return .array(list.map { o in
+            guard case .object(var d) = o else { return o }
+            let w = d["word"]?.string?.lowercased() ?? ""
+            if !w.isEmpty, clean.contains(where: { $0 == w || $0.hasPrefix(w) }) { return o }
+            let text = (d["text"]?.string ?? d["value"]?.string ?? d["value"]?.number.map { String(format: "%g", $0) } ?? "").lowercased()
+            let tokens = text.split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 2 }
+            if let hit = clean.first(where: { c in c.count > 2 && tokens.contains { $0.hasPrefix(c.prefix(4)) || c.hasPrefix($0.prefix(4)) } }) {
+                d["word"] = .string(hit)
+            } else { d["word"] = nil }
+            return .object(d)
+        })
+    }
+
+    /// The offset (−1, 0 or +1) at which the designs' pop-in words are
+    /// actually said: design n belongs to shot n + shift.
+    static func bestShift(_ designed: [Int: [String: JSONValue]], plan: FacelessPlan, batch: [Int]) -> Int {
+        func said(_ i: Int) -> Set<String> {
+            guard i >= 0, i < plan.shots.count else { return [] }
+            return Set(plan.words(of: i).map { $0.text.lowercased().trimmingCharacters(in: .punctuationCharacters) })
+        }
+        func score(_ shift: Int) -> Int {
+            var hits = 0
+            for (n, f) in designed {
+                guard case .array(let ovs)? = f["overlays"] else { continue }
+                let words = said(n - 1 + shift)
+                for o in ovs {
+                    if case .object(let d) = o, let w = d["word"]?.string?.lowercased(), !w.isEmpty,
+                       words.contains(where: { $0 == w || $0.hasPrefix(w) }) { hits += 1 }
+                }
+            }
+            return hits
+        }
+        let base = score(0)
+        let best = [-1, 1].map { ($0, score($0)) }.max { $0.1 < $1.1 }!
+        // Only when clearly better: at least half again as many hits, and three more.
+        return best.1 >= base + 3 && Double(best.1) >= Double(base) * 1.5 ? -best.0 : 0
     }
 
     /// Keeps only what the look understands.

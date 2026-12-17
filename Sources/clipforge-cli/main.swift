@@ -289,6 +289,39 @@ Spike.run {
         project.faceless = plan
         try package.save(project)
 
+    case "shorts":
+        // shorts <long project> [--count 3] [--no-design] [--export]
+        let project = try package.load()
+        guard let plan = project.faceless, let looksRoot = LookCatalog.locateRoot(),
+              let look = LookCatalog(root: looksRoot).look(plan.look) else { print("not a faceless project"); exit(2) }
+        let maker = ShortsMaker()
+        let moments = maker.moments(in: plan, count: Int(option("--count") ?? "3") ?? 3)
+        for (i, m) in moments.enumerated() {
+            print(String(format: "moment %d: paragraphs %d–%d, %.1f–%.1f s (%.0f s), score %.1f", i + 1, m.first, m.last,
+                         m.start, m.end, m.duration, m.score))
+            let dir = package.url.deletingLastPathComponent()
+            let base = package.url.deletingPathExtension().lastPathComponent
+            var url = dir.appendingPathComponent("\(base) Short \(i + 1).clipforge")
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            url = dir.appendingPathComponent("\(base) Short \(i + 1).clipforge")
+            var (pkg, short) = try maker.makeShort(from: project, package: package, moment: m, look: look, into: url)
+            if !args.contains("--no-design"), var p = short.faceless {
+                do {
+                    let r = try await ShotDesigner(look: look, templates: catalog, settings: settings).design(&p, title: short.title) { print("  \($0)") }
+                    print("  \(r)")
+                    short.faceless = p
+                    try pkg.save(short)
+                } catch { print("  design skipped: \(error)") }
+            }
+            print("  \(short.title) · \(short.faceless!.shots.count) shots → \(pkg.url.path)")
+            if args.contains("--export") {
+                let url = try await FacelessExporter(package: pkg, templates: catalog, looks: LookCatalog(root: looksRoot))
+                    .export(short, aspect: .portrait9x16)
+                print("  exported \(url.path)")
+            }
+            _ = pkg
+        }
+
     case "faceless":
         guard args.count >= 3 else {
             print("usage: faceless <project> <script.txt> [--look id] [--formats 16:9,9:16] [--voice engine:voice]"); exit(2)

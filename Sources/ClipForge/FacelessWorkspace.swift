@@ -664,6 +664,25 @@ struct DeliverPanel: View {
                     }
                 }
             }
+            let moments = model.shortMoments
+            if !moments.isEmpty {
+                Section {
+                    ForEach(moments) { m in
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.text.prefix(90) + (m.text.count > 90 ? "…" : "")).font(.callout).lineLimit(2)
+                                Text("\(clock(m.start))–\(clock(m.end)) · \(Int(m.duration)) s").font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Preview") { model.playback?.seek(m.start); model.stage = .review }
+                            Button("Make") { model.makeShort(m) }
+                        }
+                    }
+                } header: { Text("Make Shorts") } footer: {
+                    Text("Each Short reuses this voice, is cut again at a Short's pace, and exports as 9:16. It appears in the Library.")
+                }
+            }
             if let plan = model.project.faceless, plan.chapters.count > 1 {
                 Section("YouTube chapters") {
                     let text = chapterList(plan)
