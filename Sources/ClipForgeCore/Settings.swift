@@ -78,6 +78,13 @@ public struct ModelProfile: Codable, Hashable, Sendable, Identifiable {
     public var keyEnv: String?
     /// Local servers need no key.
     public var needsKey: Bool
+    /// Ask a reasoning model to answer directly (`chat_template_kwargs.enable_thinking = false`,
+    /// understood by NVIDIA NIM, vLLM and llama.cpp). Nil means: on for Nemotron on NVIDIA.
+    public var thinkingOff: Bool?
+
+    public var answersWithoutThinking: Bool {
+        thinkingOff ?? (kind == .openAICompatible && baseURL.contains("api.nvidia.com") && model.lowercased().contains("nemotron"))
+    }
 
     public init(id: String, name: String, kind: Kind = .openAICompatible, enabled: Bool = true, baseURL: String,
                 model: String, vision: Bool, keyEnv: String? = nil, needsKey: Bool = true) {
@@ -92,7 +99,7 @@ public struct ModelProfile: Codable, Hashable, Sendable, Identifiable {
     public var endpoint: ModelEndpoint? {
         guard let url = URL(string: baseURL) else { return nil }
         return ModelEndpoint(name: name, kind: kind == .anthropic ? .anthropic : .openAICompatible,
-                             baseURL: url, apiKey: apiKey, model: model)
+                             baseURL: url, apiKey: apiKey, model: model, thinkingOff: answersWithoutThinking)
     }
 }
 

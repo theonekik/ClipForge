@@ -43,9 +43,19 @@ public final class OverlayCompositor: NSObject, AVVideoCompositing, @unchecked S
                 image = fill(upright, into: size).composited(over: image)
             }
         }
-        if let overlay = request.sourceFrame(byTrackID: Self.overlayTrackID) {
-            image = fill(CIImage(cvPixelBuffer: overlay), into: size).composited(over: image)
+        let overlayImage = request.sourceFrame(byTrackID: Self.overlayTrackID).map { fill(CIImage(cvPixelBuffer: $0), into: size) }
+        // Punch-in zoom on the footage (graphics stay put), toward the face.
+        if let zooms = instruction?.zooms {
+            let k = zooms.scale(at: request.compositionTime.seconds)
+            if k > 1.001 {
+                let focus = CGPoint(x: size.width / 2, y: size.height * (1 - ZoomCurve.focusFromTop))
+                let base = image.transformed(by: CGAffineTransform(translationX: -focus.x, y: -focus.y)
+                    .concatenating(CGAffineTransform(scaleX: k, y: k))
+                    .concatenating(CGAffineTransform(translationX: focus.x, y: focus.y)))
+                image = base.cropped(to: extent)
+            }
         }
+        if let overlay = overlayImage { image = overlay.composited(over: image) }
         context.render(image.cropped(to: extent), to: output)
         request.finish(withComposedVideoFrame: output)
     }
@@ -75,11 +85,14 @@ public final class OverlayInstruction: NSObject, AVVideoCompositionInstructionPr
     public let passthroughTrackID = kCMPersistentTrackID_Invalid
     public let baseOrientation: CGImagePropertyOrientation
     public let framing: Framing
+    public let zooms: ZoomCurve
 
-    public init(timeRange: CMTimeRange, baseTransform: CGAffineTransform, framing: Framing = .fill) {
+    public init(timeRange: CMTimeRange, baseTransform: CGAffineTransform, framing: Framing = .fill,
+                zooms: ZoomCurve = ZoomCurve([])) {
         self.timeRange = timeRange
         baseOrientation = Self.orientation(of: baseTransform)
         self.framing = framing
+        self.zooms = zooms
     }
 
     static func orientation(of t: CGAffineTransform) -> CGImagePropertyOrientation {
@@ -89,5 +102,30 @@ public final class OverlayInstruction: NSObject, AVVideoCompositionInstructionPr
         case (-1, 0, 0, -1): .down
         default: .up
         }
+    }
+}
+
+/// Punch-in zooms over time: each zoom beat cuts in quickly (0.12 s), holds,
+/// and eases back out (0.2 s). Shared by the export and the live player.
+public struct ZoomCurve: Sendable, Hashable {
+    /// Zooms aim at a point this far down the frame (where a face usually is).
+    public static let focusFromTop: Double = 0.4
+    public let segments: [Segment]
+    public struct Segment: Sendable, Hashable { public let start, end, scale: Double }
+
+    public init(_ beats: [Beat]) {
+        segments = beats.filter { $0.kind == .zoom }.map {
+            Segment(start: $0.start, end: $0.end, scale: min(1.6, max(1.02, $0.params["scale"]?.number ?? 1.15)))
+        }
+    }
+
+    public func scale(at t: Double) -> Double {
+        var k = 1.0
+        for s in segments where t >= s.start && t <= s.end {
+            let into = min(1, (t - s.start) / 0.12), out = min(1, (s.end - t) / 0.2)
+            let e = min(into, out)
+            k = max(k, 1 + (s.scale - 1) * (e * e * (3 - 2 * e)))
+        }
+        return k
     }
 }

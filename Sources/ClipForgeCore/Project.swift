@@ -282,12 +282,15 @@ public enum Framing: String, Codable, CaseIterable, Sendable {
 /// A graphic shown over the footage for a stretch of time.
 public struct Beat: Codable, Hashable, Sendable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
-        case lowerThird, callout, stat
+        case lowerThird, callout, stat, checklist, keyword, zoom
         public var label: String {
             switch self {
             case .lowerThird: "Lower third"
             case .callout: "Callout"
             case .stat: "Stat card"
+            case .checklist: "Checklist"
+            case .keyword: "Keyword pop"
+            case .zoom: "Punch-in zoom"
             }
         }
         public var icon: String {
@@ -295,16 +298,26 @@ public struct Beat: Codable, Hashable, Sendable, Identifiable {
             case .lowerThird: "person.text.rectangle"
             case .callout: "text.bubble"
             case .stat: "number"
+            case .checklist: "checklist"
+            case .keyword: "textformat.size"
+            case .zoom: "plus.magnifyingglass"
             }
         }
-        /// Editable text fields for this kind.
+        /// Editable text fields for this kind (checklist items and zoom scale
+        /// have their own editors).
         public var fields: [(key: String, label: String)] {
             switch self {
             case .lowerThird: [("name", "Name"), ("role", "Role")]
-            case .callout: [("text", "Text")]
+            case .callout: [("text", "Text"), ("emoji", "Emoji")]
             case .stat: [("value", "Number"), ("prefix", "Before"), ("suffix", "After"), ("label", "Label")]
+            case .checklist: [("title", "Title")]
+            case .keyword: [("text", "Text"), ("emoji", "Emoji")]
+            case .zoom: []
             }
         }
+        /// Zooms change the footage, not the graphics layer, and may overlap
+        /// other graphics.
+        public var isFootageEffect: Bool { self == .zoom }
     }
     public var id: UUID
     public var kind: Kind
@@ -322,7 +335,27 @@ public struct Beat: Codable, Hashable, Sendable, Identifiable {
         case .callout: params["text"]?.string ?? "Callout"
         case .stat:
             "\(params["prefix"]?.string ?? "")\(params["value"]?.number.map { String(format: "%g", $0) } ?? "")\(params["suffix"]?.string ?? "") \(params["label"]?.string ?? "")"
+        case .checklist:
+            "\(params["title"]?.string.map { $0.isEmpty ? "" : $0 + ": " } ?? "")\(checklistItems.map(\.text).joined(separator: " · "))"
+        case .keyword: [params["emoji"]?.string, params["text"]?.string].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        case .zoom: String(format: "%.0f%%", (params["scale"]?.number ?? 1.15) * 100)
         }
+    }
+
+    /// Checklist items and when each is said.
+    public var checklistItems: [(text: String, at: Double)] {
+        guard case .array(let list)? = params["items"] else { return [] }
+        return list.enumerated().compactMap { i, v in
+            if case .object(let o) = v, let text = o["text"]?.string {
+                return (text, o["at"]?.number ?? start + Double(i) * 1.5)
+            }
+            return v.string.map { ($0, start + Double(i) * 1.5) }
+        }
+    }
+
+    public static func checklistParams(title: String, items: [(text: String, at: Double)]) -> [String: JSONValue] {
+        ["title": .string(title),
+         "items": .array(items.map { .object(["text": .string($0.text), "at": .number($0.at)]) })]
     }
 }
 

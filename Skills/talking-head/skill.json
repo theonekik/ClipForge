@@ -8,10 +8,13 @@
   "defaultAspect": "portrait9x16",
   "templates": [],
   "rules": [
-    "Add a lower third with the speaker's name in the first few seconds.",
-    "Callouts highlight 1 to 4 key words at the moment they are said; at most one every 6 seconds.",
-    "Use a stat card only when the speaker says a specific number.",
+    "Add a lower third with the speaker's name in the first few seconds, only if a name is given.",
+    "Callouts highlight 1 to 4 key words at the moment they are said, with an emoji when one fits; at most one every 6 seconds.",
+    "Use a stat card when the speaker says a specific figure.",
+    "When the speaker lists steps or tips, show a checklist that ticks each item as it is said.",
+    "Use a keyword pop for the single biggest idea of a section, at most one every 20 seconds.",
+    "Punch in (zoom 110 to 125%) on questions, surprises and key claims: 2 to 4 per minute.",
     "Never cover the speaker's face: graphics sit in the upper or lower part of the frame.",
-    "Leave at least 2 seconds between graphics."
+    "Leave at least 2 seconds between graphics; zooms may overlap them."
   ]
 }

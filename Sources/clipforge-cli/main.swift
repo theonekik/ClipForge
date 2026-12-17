@@ -90,6 +90,21 @@ Spike.run {
         for b in project.beats { print(String(format: "  %5.1f–%5.1f  %@  %@", b.start, b.end, b.kind.label, b.headline)) }
         try package.save(project)
 
+    case "suggest":
+        // Plans graphics for an imported video with any model; prints them
+        // without saving unless --save is given.
+        var project = try package.load()
+        let requested = option("--model")?.split(separator: "@", maxSplits: 1).map(String.init)
+        var chosen = requested.flatMap { settings.model($0[0]) } ?? settings.model(for: .planning)
+        if let requested, requested.count == 2 { chosen?.model = requested[1] }
+        let t0 = Date()
+        let suggestion = try await TalkingHead.suggestBeats(for: project, skill: skills.skill("talking-head"), model: chosen,
+                                                            speaker: option("--speaker"))
+        print(String(format: "%@ (%@): %d graphics in %.1f s%@", chosen?.name ?? "rules", chosen?.model ?? "-",
+                     suggestion.beats.count, Date().timeIntervalSince(t0), suggestion.note.map { " — \($0)" } ?? ""))
+        for b in suggestion.beats { print(String(format: "  %5.1f–%5.1f  %-11@ %@", b.start, b.end, b.kind.label, b.headline)) }
+        if args.contains("--save") { project.beats = suggestion.beats; try package.save(project) }
+
     case "th-still":
         let project = try package.load()
         guard let footage = project.footage, args.count >= 3, let t = Double(args[2]) else { print("th-still <project> <seconds>"); return }

@@ -207,8 +207,12 @@ final class AppModel {
         case .lowerThird: ["name": .string("Your name"), "role": .string("")]
         case .callout: ["text": .string("Key point")]
         case .stat: ["value": .number(42), "prefix": .string(""), "suffix": .string("%"), "label": .string("what it measures")]
+        case .checklist: Beat.checklistParams(title: "", items: [("First step", t + 0.3), ("Second step", t + 2), ("Third step", t + 3.7)])
+        case .keyword: ["text": .string("Key idea"), "emoji": .string("")]
+        case .zoom: ["scale": .number(1.15)]
         }
-        let duration = min(3.5, max(0.5, (project.footage?.duration ?? 4) - t))
+        let wanted = kind == .checklist ? 6.5 : kind == .zoom ? 2 : 3.5
+        let duration = min(wanted, max(0.5, (project.footage?.duration ?? 4) - t))
         let beat = Beat(kind: kind, start: t, duration: duration, params: params)
         project.beats.append(beat)
         project.beats.sort { $0.start < $1.start }

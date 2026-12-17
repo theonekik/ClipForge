@@ -138,3 +138,34 @@ Fixed from this test:
 
 Still weak: the 7B model's callout wording (single words like "settings").
 A larger planning model is the fix, not more prompt rules.
+
+## New talking-head graphics
+
+| Kind | What it does | Where |
+|---|---|---|
+| Checklist | Items tick in as each is said ("First… Second… Finally") | Top, wraps long items |
+| Keyword pop | One big phrase with an optional emoji for a section's main idea | Above the head |
+| Punch-in zoom | Footage scales 110–125% toward the face (cut in 0.12 s, ease out 0.2 s) | Compositor + player |
+| Callout emoji | Optional emoji before callout text | Callout pill |
+
+- Zooms are applied to the footage in `OverlayCompositor` (shared `ZoomCurve`)
+  and to the player layers in the app; they're excluded from the overlay, so
+  editing a zoom doesn't re-render the cached graphics layer. Zooms may overlap
+  other graphics; they keep 3 s apart from each other.
+- Rule fallbacks: a checklist from enumeration words, zooms on questions, stat
+  cards for figures. They fill in what the model misses.
+- Model graphics are snapped to their words (models see sentence starts only):
+  a stat to its number, a callout or keyword to its first matching word.
+- Emoji the model puts inside text are moved to the emoji field.
+
+Same clip, three planners (all with the rule fallbacks):
+
+| Planner | Time | Result |
+|---|---|---|
+| Local Qwen 7B | 15 s | 8: single-word callouts, checklist, 1 zoom, 1 keyword |
+| Gemini 3.5 Flash-Lite | 4 s | 11: 5 zooms, emoji callouts, keyword, stat, checklist |
+| Nemotron Super VL (NVIDIA) | 11–152 s | 10: good callouts, no emoji or zooms of its own |
+
+Nemotron is a reasoning model: ClipForge now sends
+`chat_template_kwargs.enable_thinking=false` to it by default (it otherwise
+spent the whole reply budget thinking and returned nothing).

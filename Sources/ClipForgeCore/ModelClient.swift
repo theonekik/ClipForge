@@ -10,9 +10,11 @@ public struct ModelEndpoint: Sendable, CustomStringConvertible {
     public var baseURL: URL
     public var apiKey: String?
     public var model: String
+    public var thinkingOff: Bool
 
-    public init(name: String, kind: Kind, baseURL: URL, apiKey: String?, model: String) {
+    public init(name: String, kind: Kind, baseURL: URL, apiKey: String?, model: String, thinkingOff: Bool = false) {
         self.name = name; self.kind = kind; self.baseURL = baseURL; self.apiKey = apiKey; self.model = model
+        self.thinkingOff = thinkingOff
     }
 
     public var description: String { "\(name) (\(model))" }
@@ -85,6 +87,7 @@ public struct ModelClient: Sendable {
             body = ["model": endpoint.model, "max_tokens": maxTokens, "temperature": 0.4,
                     "messages": [["role": "system", "content": system]] + msgs]
             if json, jsonMode { body["response_format"] = ["type": "json_object"] }
+            if endpoint.thinkingOff { body["chat_template_kwargs"] = ["enable_thinking": false] }
         }
         request.httpMethod = "POST"
         request.timeoutInterval = 180
@@ -107,8 +110,14 @@ public struct ModelClient: Sendable {
             return out
         case .openAICompatible:
             guard let choices = obj?["choices"] as? [[String: Any]],
-                  let message = choices.first?["message"] as? [String: Any],
-                  let out = message["content"] as? String else { throw ModelError.shape(text) }
+                  let message = choices.first?["message"] as? [String: Any] else { throw ModelError.shape(text) }
+            guard let out = message["content"] as? String, !out.isEmpty else {
+                // Reasoning models can spend the whole budget thinking.
+                if (message["reasoning_content"] as? String)?.isEmpty == false || (message["reasoning"] as? String)?.isEmpty == false {
+                    throw ModelError.shape("\(endpoint.name) used its whole reply on reasoning and gave no answer (finish: \(choices.first?["finish_reason"] ?? "?")). Turn its thinking off in Settings → Models, or allow longer replies.")
+                }
+                throw ModelError.shape(text)
+            }
             return out
         }
     }

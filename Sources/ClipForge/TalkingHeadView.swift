@@ -26,7 +26,7 @@ struct TalkingHeadWorkspace: View {
                         if let playback = model.playback, let catalog = model.catalog {
                             OverlayPlayer(playback: playback, entry: catalog.entry("th-overlay"), root: catalog.root,
                                           params: TalkingHead.overlayParams(model.project), format: model.project.format,
-                                          fitted: fitted)
+                                          fitted: fitted, zooms: ZoomCurve(model.project.beats))
                                 .aspectRatio(CGFloat(model.project.format.width) / CGFloat(model.project.format.height),
                                              contentMode: .fit)
                                 .overlay { if model.showSafeArea { SafeAreaGuide(aspect: model.project.aspect) } }
@@ -119,6 +119,7 @@ struct OverlayPlayer: NSViewRepresentable {
     let params: [String: JSONValue]
     let format: RenderFormat
     var fitted = false
+    var zooms = ZoomCurve([])
 
     func makeNSView(context: Context) -> OverlayPlayerView {
         let view = OverlayPlayerView()
@@ -130,6 +131,7 @@ struct OverlayPlayer: NSViewRepresentable {
         if view.playerLayer.player !== playback.player { view.playerLayer.player = playback.player }
         playback.onTick = { [weak view] t in view?.seek(t) }
         view.setFitted(fitted, player: playback.player)
+        view.zooms = zooms
         view.load(entry: entry, root: root, params: params, format: format, currentTime: playback.currentTime)
     }
 }
@@ -141,11 +143,13 @@ final class OverlayPlayerView: NSView {
     let backdropLayer = AVPlayerLayer()
     private let overlay = RenderedFrameView()
     private var currentTime: Double = 0
+    var zooms = ZoomCurve([]) { didSet { applyZoom() } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
+        layer?.masksToBounds = true   // zoomed footage stays inside the frame
         layerUsesCoreImageFilters = true
         backdropLayer.videoGravity = .resizeAspectFill
         backdropLayer.isHidden = true
@@ -188,6 +192,19 @@ final class OverlayPlayerView: NSView {
     func seek(_ t: Double) {
         currentTime = t
         overlay.seek(t)
+        applyZoom()
+    }
+
+    /// Scales the footage toward the face as the export does; the graphics
+    /// layer stays put.
+    private func applyZoom() {
+        let k = zooms.scale(at: currentTime)
+        let dy = (0.5 - ZoomCurve.focusFromTop) * bounds.height   // layer y runs up
+        let t = CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: 0, y: -(k - 1) * dy))
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        playerLayer.setAffineTransform(t)
+        backdropLayer.setAffineTransform(t)
+        CATransaction.commit()
     }
 }
 
@@ -236,6 +253,16 @@ struct TalkingHeadInspector: View {
 
     private func beatSection(_ beat: Beat) -> some View {
         Section {
+            if beat.kind == .zoom {
+                LabeledContent("Zoom") {
+                    HStack {
+                        Slider(value: numberBinding(beat.id, "scale", default: 1.15), in: 1.05...1.4, step: 0.01)
+                        Text(String(format: "%.0f%%", (beat.params["scale"]?.number ?? 1.15) * 100))
+                            .font(.callout.monospacedDigit()).frame(width: 44, alignment: .trailing)
+                    }
+                }
+            }
+            if beat.kind == .checklist { ChecklistEditor(model: model, beatID: beat.id) }
             ForEach(beat.kind.fields, id: \.key) { field in
                 if beat.kind == .stat && field.key == "value" {
                     TextField(field.label, value: numberBinding(beat.id, field.key), format: .number)
@@ -275,9 +302,9 @@ struct TalkingHeadInspector: View {
         return Binding(get: { params.wrappedValue[key]?.string ?? "" }, set: { params.wrappedValue[key] = .string($0) })
     }
 
-    private func numberBinding(_ id: Beat.ID, _ key: String) -> Binding<Double> {
+    private func numberBinding(_ id: Beat.ID, _ key: String, default fallback: Double = 0) -> Binding<Double> {
         let params = model.beatBinding(id, \.params, default: [:])
-        return Binding(get: { params.wrappedValue[key]?.number ?? 0 }, set: { params.wrappedValue[key] = .number($0) })
+        return Binding(get: { params.wrappedValue[key]?.number ?? fallback }, set: { params.wrappedValue[key] = .number($0) })
     }
 
     private var captionsSection: some View {
@@ -355,5 +382,55 @@ enum TranscriptLines {
             first = i + 1
         }
         return out
+    }
+}
+
+/// Checklist items: text, and when each one ticks ("Set" takes the playhead).
+struct ChecklistEditor: View {
+    @Bindable var model: AppModel
+    let beatID: Beat.ID
+
+    private var beat: Beat? { model.project.beats.first { $0.id == beatID } }
+
+    var body: some View {
+        let items = beat?.checklistItems ?? []
+        ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+            HStack(spacing: 6) {
+                TextField("Item \(i + 1)", text: Binding(get: { item.text }, set: { update(i, text: $0) }))
+                Text(timecode(item.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Button("Set") { update(i, at: model.playback?.currentTime ?? item.at) }
+                    .help("Tick this item at the playhead")
+                Button { remove(i) } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+            }
+        }
+        Button("Add Item", systemImage: "plus") {
+            let at = max(model.playback?.currentTime ?? 0, (items.last?.at ?? beat?.start ?? 0) + 0.5)
+            write(items + [("New item", at)])
+        }
+    }
+
+    private func update(_ i: Int, text: String? = nil, at: Double? = nil) {
+        var items = beat?.checklistItems ?? []
+        guard items.indices.contains(i) else { return }
+        if let text { items[i].text = text }
+        if let at { items[i].at = at }
+        write(items)
+    }
+
+    private func remove(_ i: Int) {
+        var items = beat?.checklistItems ?? []
+        guard items.indices.contains(i) else { return }
+        items.remove(at: i)
+        write(items)
+    }
+
+    private func write(_ items: [(text: String, at: Double)]) {
+        guard let b = model.project.beats.firstIndex(where: { $0.id == beatID }) else { return }
+        let title = model.project.beats[b].params["title"]?.string ?? ""
+        model.project.beats[b].params = Beat.checklistParams(title: title, items: items.sorted { $0.at < $1.at })
+        // Keep the card up until a moment after the last item.
+        if let last = items.map(\.at).max() {
+            model.project.beats[b].duration = max(model.project.beats[b].duration, last + 2.5 - model.project.beats[b].start)
+        }
     }
 }
