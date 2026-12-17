@@ -123,20 +123,16 @@ public final class FacelessExporter {
                                   first: renderer) { f in progress(.init(fraction: 0.6 + f * 0.2, message: "Drawing captions")) }
             }
         case .film:
+            let caps = wantCaptions ? Self.captionParams(track: track, style: project.captions.style, aspect: aspect,
+                                                         duration: Double(totalFrames) / fps) : nil
             let film = try await filmJobs(plan: plan, project: project, look: look, aspect: aspect, format: format,
-                                          bounds: bounds, renderer: renderer) { f, label in
+                                          bounds: bounds, captions: caps, renderer: renderer) { f, label in
                 progress(.init(fraction: f * 0.8, message: label))
             }
             pieces = film.jobs.map(\.url)
             pageEvents = film.events
             mixTask = startMix(pageEvents)
-            var jobs = film.jobs
-            if wantCaptions {
-                let caps = captionJobs(track: track, style: project.captions.style, aspect: aspect, format: format,
-                                       frames: totalFrames)
-                captionPieces = caps.map(\.url)
-                jobs += caps
-            }
+            let jobs = film.jobs
             let missing = jobs.filter { !FileManager.default.fileExists(atPath: $0.url.path) }
             let t0 = Date()
             try await runJobs(missing, format: format, first: renderer) { f in
@@ -247,13 +243,16 @@ public final class FacelessExporter {
         let codec: MovieWriter.Codec
         let page: Page
         let pageKey: String
+        /// Captions drawn over every frame (film looks), and their page's key.
+        var overlay: [String: Any]? = nil
+        var overlayKey: String? = nil
     }
 
     /// How many pages draw at once. Each is its own WebKit process, so they
     /// run on separate cores; past four the encoder and GPU are the limit.
     static var workers: Int {
         if let s = ProcessInfo.processInfo.environment["CLIPFORGE_RENDER_WORKERS"], let n = Int(s), n > 0 { return n }
-        return max(1, min(4, ProcessInfo.processInfo.activeProcessorCount / 2))
+        return max(1, min(2, ProcessInfo.processInfo.activeProcessorCount / 2))
     }
 
     /// The film look's pieces: each chapter, cut at shot boundaries into parts
@@ -261,9 +260,11 @@ public final class FacelessExporter {
     /// part's cache key is its chapter's content and its frame range, so an
     /// edit re-draws only its own chapter.
     private func filmJobs(plan: FacelessPlan, project: Project, look: Look, aspect: AspectPreset,
-                          format: RenderFormat, bounds: [Int], renderer: TemplateRenderer,
+                          format: RenderFormat, bounds: [Int], captions: [String: JSONValue]?, renderer: TemplateRenderer,
                           progress: @MainActor (Double, String) -> Void) async throws
         -> (jobs: [Job], events: [AudioMixer.Cue]) {
+        let captionKey = captions.map { "captions-" + ContentHash.key([templates.sourceData("captions"), ContentHash.json($0)]) }
+        let captionParams = captions?.mapValues(\.foundation)
         guard let page = look.page else { throw ExportError.unknownLook(look.id) }
         let params = filmParams(plan: plan, project: project, look: look, aspect: aspect, format: format)
         let source = looks.sourceData(look.id) + templates.sourceData("runtime")
@@ -289,11 +290,12 @@ public final class FacelessExporter {
                 let to = stop(e)
                 first = e
                 guard to > from else { continue }
-                let key = ContentHash.key([Data(chapterKey.utf8),
-                                           Data("\(format.width)x\(format.height)@\(format.fps)#\(from)-\(to)".utf8)])
+                let key = ContentHash.key([Data(chapterKey.utf8), Data((captionKey ?? "no captions").utf8),
+                                           Data("\(format.width)x\(format.height)@\(format.fps)#\(from)-\(to)|v2".utf8)])
                 jobs.append(Job(url: package.sceneCache.appendingPathComponent("film-\(look.id)-\(ci)-\(key).mp4"),
                                 from: from, frames: to - from, codec: .hevc,
-                                page: .film(page: pageURL, root: root, params: foundation), pageKey: pageKey))
+                                page: .film(page: pageURL, root: root, params: foundation), pageKey: pageKey,
+                                overlay: captionParams, overlayKey: captionKey))
             }
         }
         jobs = jobs.filter { $0.frames > 0 }
@@ -342,6 +344,8 @@ public final class FacelessExporter {
                       progress: @escaping @MainActor (Double) -> Void) async throws {
         renderer.resize(to: format)
         var loaded: String?
+        var overlay: TemplateRenderer?
+        var overlayLoaded: String?
         while let item = queue.take() {
             try Task.checkCancellation()
             let n = item.index, job = item.job
@@ -355,8 +359,16 @@ public final class FacelessExporter {
                 }
                 loaded = job.pageKey
             }
+            if let params = job.overlay, let key = job.overlayKey {
+                if overlay == nil { overlay = TemplateRenderer(format: format) }
+                if overlayLoaded != key {
+                    _ = try await overlay!.load(template: templates.entry("captions"), root: templates.root,
+                                                params: params, transparent: true)
+                    overlayLoaded = key
+                }
+            }
             try await Self.write(url: job.url, frames: job.frames, codec: job.codec, format: format,
-                                 renderer: renderer, start: job.from) { f in
+                                 renderer: renderer, overlay: job.overlay == nil ? nil : overlay, start: job.from) { f in
                 queue.progress[n] = f * Double(job.frames)
                 progress(queue.progress.values.reduce(0, +) / total)
             }
@@ -416,21 +428,28 @@ public final class FacelessExporter {
     /// Writes `frames` frames starting at frame `start` of the loaded page.
     /// Frames whose `__frameKey` matches the previous one reuse its image.
     private static func write(url: URL, frames: Int, codec: MovieWriter.Codec, format: RenderFormat,
-                              renderer: TemplateRenderer, start: Int, progress: @MainActor (Double) -> Void) async throws {
+                              renderer: TemplateRenderer, overlay: TemplateRenderer? = nil, start: Int,
+                              progress: @MainActor (Double) -> Void) async throws {
         let partial = url.deletingPathExtension().appendingPathExtension("partial." + url.pathExtension)
         let writer = try MovieWriter(url: partial, format: format, codec: codec)
         var lastKey: String?, lastImage: CGImage?
+        var lastOverlayKey: String?, lastOverlay: CGImage?
         for i in 0..<frames {
             try Task.checkCancellation()
             let t = Double(start + i) / Double(format.fps)
-            // One round trip: the page seeks only when the frame's key changed.
+            // One round trip per page: a page seeks only when its frame's key changed.
             let (key, same) = try await renderer.step(to: t, lastKey: lastKey)
-            if same, let image = lastImage {
-                try await writer.append(image)
+            if !same || lastImage == nil {
+                lastImage = try await renderer.snapshot(); lastKey = key
+            }
+            if let overlay {
+                let (okey, osame) = try await overlay.step(to: t, lastKey: lastOverlayKey)
+                if !osame || lastOverlay == nil {
+                    lastOverlay = try await overlay.snapshot(); lastOverlayKey = okey
+                }
+                try await writer.append([lastImage!, lastOverlay!])
             } else {
-                let image = try await renderer.snapshot()
-                try await writer.append(image)
-                lastKey = key; lastImage = image
+                try await writer.append(lastImage!)
             }
             if i % 30 == 0 { progress(Double(i) / Double(frames)) }
         }
@@ -515,7 +534,9 @@ public final class FacelessExporter {
             try track.insertTimeRange(CMTimeRange(start: .zero, duration: min(d, total)), of: source, at: .zero)
         }
         try? FileManager.default.removeItem(at: out)
-        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+        // Pictures already final (captions drawn in): copy them, no second encode.
+        let preset = videoComposition == nil ? AVAssetExportPresetPassthrough : AVAssetExportPresetHighestQuality
+        guard let session = AVAssetExportSession(asset: composition, presetName: preset) else {
             throw CocoaError(.featureUnsupported)
         }
         if let videoComposition { session.videoComposition = videoComposition }

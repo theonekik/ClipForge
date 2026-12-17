@@ -32,7 +32,8 @@ public actor MovieWriter {
             settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: format.width * format.height * 5]
         case .hevc:
             settings[AVVideoCodecKey] = AVVideoCodecType.hevc
-            settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: format.width * format.height * 3]
+            // Final quality: film pieces are copied into the export as they are.
+            settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: format.width * format.height * 5]
         case .proRes4444:
             settings[AVVideoCodecKey] = AVVideoCodecType.proRes4444
         case .hevcWithAlpha:
@@ -55,7 +56,10 @@ public actor MovieWriter {
         writer.startSession(atSourceTime: .zero)
     }
 
-    public func append(_ image: CGImage) async throws {
+    public func append(_ image: CGImage) async throws { try await append([image]) }
+
+    /// Appends one frame made of `layers` drawn bottom to top.
+    public func append(_ layers: [CGImage]) async throws {
         while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
         guard let pool = adaptor.pixelBufferPool else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         var buffer: CVPixelBuffer?
@@ -71,7 +75,7 @@ public actor MovieWriter {
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
         let rect = CGRect(x: 0, y: 0, width: format.width, height: format.height)
         if hasAlpha { ctx.clear(rect) }
-        ctx.draw(image, in: rect)
+        for image in layers { ctx.draw(image, in: rect) }
         CVPixelBufferUnlockBaseAddress(buffer, [])
 
         let time = CMTime(value: CMTimeValue(framesWritten), timescale: CMTimeScale(format.fps))
