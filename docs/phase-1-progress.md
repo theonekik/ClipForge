@@ -169,3 +169,20 @@ Same clip, three planners (all with the rule fallbacks):
 Nemotron is a reasoning model: ClipForge now sends
 `chat_template_kwargs.enable_thinking=false` to it by default (it otherwise
 spent the whole reply budget thinking and returned nothing).
+
+## Vision review with Nemotron Super VL
+
+Tested on a 4-scene project at 9:16 and 16:9 against frames checked by eye
+(9:16 truth: title, "7×" and end card under-filled; timeline fine).
+
+- Nemotron answers in ~1–3 s per frame with thinking off.
+- **Both Nemotron and Gemini were inconsistent on "does it fill the frame"**:
+  between two runs Nemotron flipped two verdicts; Gemini flagged the one frame
+  that was fine and passed two that weren't.
+- **Fill is now measured, not judged.** `FrameReviewer.coverage` finds the
+  bounding box of everything that differs from the background (corner colour)
+  and flags frames under 30% coverage. The measurement is also given to the
+  model, which then judges only clipping, safe zones, readability and clutter.
+  With this, both models match the ground truth on all 8 frames.
+- Replies were being cut off (600-token cap → 1500) and failing to parse when a
+  model omitted an issue field (fields now default).
