@@ -74,25 +74,32 @@ public enum TalkingHead {
         - lowerThird: {"kind":"lowerThird","start":s,"duration":d,"name":"…","role":"…"}
         - callout: {"kind":"callout","start":s,"duration":d,"text":"1 to 4 words"}
         - stat: {"kind":"stat","start":s,"duration":d,"value":number,"prefix":"","suffix":"%","label":"what it measures"}
-        Durations are 2 to 5 seconds. Start each graphic when its words are spoken.
+        Durations are 3 to 5 seconds. Start each graphic when its words are spoken.
+        Callout text restates the speaker's point in their own words; never invent claims.
+        When the speaker says a meaningful figure (a percentage, amount or count), show it as a stat.
+        Only add a lowerThird if a speaker name is given.
         Reply with JSON only: {"beats":[…]}
         """
         let user = "Video length: \(String(format: "%.1f", footage.duration)) s. Speaker name: \(speaker ?? "unknown — leave name empty").\nTranscript:\n\(lines)"
         let client = ModelClient(endpoint)
         var reply = try await client.complete(system: system, messages: [ChatMessage(.user, user)], maxTokens: 1500)
-        var (beats, errors) = parseBeats(reply, duration: footage.duration)
+        var (beats, errors) = parseBeats(reply, duration: footage.duration, speaker: speaker)
         if beats.isEmpty, !errors.isEmpty {
             reply = try await client.complete(system: system, messages: [
                 ChatMessage(.user, user), ChatMessage(.assistant, reply),
                 ChatMessage(.user, "That reply had problems: \(errors.joined(separator: "; ")). Reply again with valid JSON only."),
             ], maxTokens: 1500)
-            (beats, errors) = parseBeats(reply, duration: footage.duration)
+            (beats, errors) = parseBeats(reply, duration: footage.duration, speaker: speaker)
         }
         if ProcessInfo.processInfo.environment["CLIPFORGE_DEBUG"] != nil { print("model reply:\n\(reply)") }
-        return (spaced(beats), true, errors.isEmpty ? nil : "Skipped \(errors.count) invalid graphic(s): \(errors.prefix(3).joined(separator: "; "))")
+        // Spoken figures the model missed still get a stat card.
+        let stats = heuristicBeats(footage, speaker: nil).filter { stat in
+            !beats.contains { abs($0.start - stat.start) < 3 }
+        }
+        return (spaced(beats + stats), true, errors.isEmpty ? nil : "Skipped \(errors.count) invalid graphic(s): \(errors.prefix(3).joined(separator: "; "))")
     }
 
-    static func parseBeats(_ reply: String, duration: Double) -> ([Beat], [String]) {
+    static func parseBeats(_ reply: String, duration: Double, speaker: String? = nil) -> ([Beat], [String]) {
         guard let json = extractJSONObject(reply), let data = json.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = obj["beats"] as? [[String: Any]] else { return ([], ["no {\"beats\": […]} object"]) }
@@ -104,16 +111,23 @@ public enum TalkingHead {
             guard let start = (item["start"] as? NSNumber)?.doubleValue, start >= 0, start < duration - 0.5 else {
                 errors.append("\(kindName) has a start outside the video"); continue
             }
-            let length = min(5, max(2, (item["duration"] as? NSNumber)?.doubleValue ?? 3))
+            let length = min(5, max(2.5, (item["duration"] as? NSNumber)?.doubleValue ?? 3))
             var params: [String: JSONValue] = [:]
             switch kind {
             case .lowerThird:
-                params["name"] = .string(item["name"] as? String ?? "")
-                params["role"] = .string(item["role"] as? String ?? "")
+                // Never a nameless lower third: use the given name or skip it.
+                let given = (speaker ?? "").trimmingCharacters(in: .whitespaces)
+                let name = given.isEmpty ? (item["name"] as? String ?? "") : given
+                guard !name.isEmpty, !Self.placeholder(name) else { continue }
+                let role = item["role"] as? String ?? ""
+                params["name"] = .string(name)
+                params["role"] = .string(Self.placeholder(role) ? "" : role)
             case .callout:
                 guard let text = item["text"] as? String, !text.isEmpty, text.count <= 32 else {
                     errors.append("callout text missing or too long"); continue
                 }
+                // A bare figure belongs on a stat card, not a callout.
+                if text.allSatisfy({ $0.isNumber || "%.,$×x ".contains($0) }) { continue }
                 params["text"] = .string(text)
             case .stat:
                 guard let value = (item["value"] as? NSNumber)?.doubleValue ?? (item["value"] as? String).flatMap(Double.init) else {
@@ -139,17 +153,32 @@ public enum TalkingHead {
         return kept
     }
 
+    static func placeholder(_ s: String) -> Bool {
+        ["unknown", "n/a", "none", "speaker", "your name", "name"].contains(s.lowercased().trimmingCharacters(in: .whitespaces))
+    }
+
     static func heuristicBeats(_ footage: Footage, speaker: String?) -> [Beat] {
-        var beats = [Beat(kind: .lowerThird, start: min(0.8, footage.duration / 4), duration: min(4, footage.duration / 2),
-                          params: ["name": .string(speaker ?? "Your name"), "role": .string("")])]
+        var beats: [Beat] = []
+        if let speaker, !speaker.trimmingCharacters(in: .whitespaces).isEmpty {
+            beats.append(Beat(kind: .lowerThird, start: min(0.8, footage.duration / 4), duration: min(4, footage.duration / 2),
+                              params: ["name": .string(speaker), "role": .string("")]))
+        }
         let words = footage.words
         for (i, w) in words.enumerated() {
             let digits = w.text.filter { $0.isNumber || $0 == "." || $0 == "," }.replacingOccurrences(of: ",", with: "")
             guard let value = Double(digits.trimmingCharacters(in: CharacterSet(charactersIn: "."))), value > 1 else { continue }
             let next = i + 1 < words.count ? words[i + 1].text.lowercased() : ""
+            let spelledSuffix = next.hasPrefix("percent") || next.hasPrefix("times")
             let suffix = w.text.contains("%") || next.hasPrefix("percent") ? "%" : (next.hasPrefix("times") || w.text.hasSuffix("x") ? "×" : "")
-            let label = words[(i + (suffix.isEmpty ? 1 : 2))..<min(words.count, i + 5)].map(\.text).joined(separator: " ")
-                .trimmingCharacters(in: CharacterSet.punctuationCharacters)
+            // "100%" usually means "full", not a figure worth a card.
+            if suffix == "%" && value == 100 { continue }
+            // Label: the next few words, up to the end of the phrase.
+            var labelWords: [String] = []
+            for word in words[min(words.count, i + (spelledSuffix ? 2 : 1))..<min(words.count, i + 5)] {
+                labelWords.append(word.text)
+                if word.text.last.map({ ",.?!;:".contains($0) }) == true { break }
+            }
+            let label = labelWords.joined(separator: " ").trimmingCharacters(in: CharacterSet.punctuationCharacters)
             beats.append(Beat(kind: .stat, start: w.start, duration: min(3.5, footage.duration - w.start),
                               params: ["value": .number(value), "prefix": .string(w.text.hasPrefix("$") ? "$" : ""),
                                        "suffix": .string(suffix), "label": .string(label)]))
@@ -240,7 +269,8 @@ public final class TalkingHeadExporter {
 
         _ = overlayTrack
         let instruction = OverlayInstruction(timeRange: CMTimeRange(start: .zero, duration: duration),
-                                             baseTransform: try await baseSource.load(.preferredTransform))
+                                             baseTransform: try await baseSource.load(.preferredTransform),
+                                             framing: project.framing)
         let videoComposition = AVMutableVideoComposition()
         videoComposition.customVideoCompositorClass = OverlayCompositor.self
         videoComposition.renderSize = CGSize(width: format.width, height: format.height)

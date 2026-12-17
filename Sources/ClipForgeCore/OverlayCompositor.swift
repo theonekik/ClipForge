@@ -26,21 +26,36 @@ public final class OverlayCompositor: NSObject, AVVideoCompositing, @unchecked S
         let size = request.renderContext.size
         let extent = CGRect(origin: .zero, size: size)
         var image = CIImage(color: .black).cropped(to: extent)
-        let orientation = (request.videoCompositionInstruction as? OverlayInstruction)?.baseOrientation ?? .up
+        let instruction = request.videoCompositionInstruction as? OverlayInstruction
         if let base = request.sourceFrame(byTrackID: Self.baseTrackID) {
-            let upright = CIImage(cvPixelBuffer: base).oriented(orientation)
-            image = fit(upright, into: size).composited(over: image)
+            let upright = CIImage(cvPixelBuffer: base).oriented(instruction?.baseOrientation ?? .up)
+            if instruction?.framing.fits(footage: upright.extent.size, output: size) == true {
+                // Whole picture centred over a blurred, darkened fill of itself.
+                let backdrop = fill(upright, into: size)
+                    .clampedToExtent()
+                    .applyingGaussianBlur(sigma: size.height / 40)
+                    .applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: -0.12, kCIInputSaturationKey: 0.9])
+                    .cropped(to: extent)
+                image = place(upright, into: size, scale: min(size.width / upright.extent.width,
+                                                               size.height / upright.extent.height))
+                    .composited(over: backdrop.composited(over: image))
+            } else {
+                image = fill(upright, into: size).composited(over: image)
+            }
         }
         if let overlay = request.sourceFrame(byTrackID: Self.overlayTrackID) {
-            image = fit(CIImage(cvPixelBuffer: overlay), into: size).composited(over: image)
+            image = fill(CIImage(cvPixelBuffer: overlay), into: size).composited(over: image)
         }
         context.render(image.cropped(to: extent), to: output)
         request.finish(withComposedVideoFrame: output)
     }
 
     /// Aspect-fill a frame into the output size, centred.
-    private func fit(_ image: CIImage, into size: CGSize) -> CIImage {
-        let s = max(size.width / image.extent.width, size.height / image.extent.height)
+    private func fill(_ image: CIImage, into size: CGSize) -> CIImage {
+        place(image, into: size, scale: max(size.width / image.extent.width, size.height / image.extent.height))
+    }
+
+    private func place(_ image: CIImage, into size: CGSize, scale s: CGFloat) -> CIImage {
         let scaled = image.transformed(by: CGAffineTransform(scaleX: s, y: s))
         return scaled.transformed(by: CGAffineTransform(
             translationX: (size.width - scaled.extent.width) / 2 - scaled.extent.minX,
@@ -59,10 +74,12 @@ public final class OverlayInstruction: NSObject, AVVideoCompositionInstructionPr
     ]
     public let passthroughTrackID = kCMPersistentTrackID_Invalid
     public let baseOrientation: CGImagePropertyOrientation
+    public let framing: Framing
 
-    public init(timeRange: CMTimeRange, baseTransform: CGAffineTransform) {
+    public init(timeRange: CMTimeRange, baseTransform: CGAffineTransform, framing: Framing = .fill) {
         self.timeRange = timeRange
         baseOrientation = Self.orientation(of: baseTransform)
+        self.framing = framing
     }
 
     static func orientation(of t: CGAffineTransform) -> CGImagePropertyOrientation {

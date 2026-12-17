@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// A JSON value, so template parameters stay open-ended but Codable.
@@ -207,6 +208,29 @@ public struct Footage: Codable, Hashable, Sendable {
         self.width = width; self.height = height; self.words = words
     }
     public var transcript: String { words.map(\.text).joined(separator: " ") }
+
+    /// Corrects the transcript: replaces `words[range]` with the words of
+    /// `text`. With the same word count each word keeps its timing; otherwise
+    /// the span's time is shared out by word length.
+    public mutating func replaceWords(_ range: Range<Int>, with text: String) {
+        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= words.count else { return }
+        let new = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let old = Array(words[range])
+        if new.count == old.count {
+            for (i, t) in new.enumerated() { words[range.lowerBound + i].text = t }
+            return
+        }
+        guard !new.isEmpty else { words.removeSubrange(range); return }
+        let start = old[0].start, end = old[old.count - 1].end
+        let weights = new.map { Double(max(1, $0.count)) }, total = weights.reduce(0, +)
+        var t = start, timed: [TimedWord] = []
+        for (word, w) in zip(new, weights) {
+            let d = (end - start) * w / total
+            timed.append(TimedWord(text: word, start: t, end: t + d))
+            t += d
+        }
+        words.replaceSubrange(range, with: timed)
+    }
 }
 
 public struct CaptionSettings: Codable, Hashable, Sendable {
@@ -227,6 +251,32 @@ public struct CaptionSettings: Codable, Hashable, Sendable {
     public var style: Style = .pop
     public var position: Position = .low
     public init(style: Style = .pop, position: Position = .low) { self.style = style; self.position = position }
+}
+
+/// How footage fills the output frame.
+public enum Framing: String, Codable, CaseIterable, Sendable {
+    /// Fill when footage and output share an orientation, otherwise fit.
+    case auto
+    /// Crop to fill the frame.
+    case fill
+    /// Show the whole picture over a blurred, enlarged copy of itself.
+    case fit
+    public var label: String {
+        switch self {
+        case .auto: "Automatic"
+        case .fill: "Fill (crop)"
+        case .fit: "Fit with blurred background"
+        }
+    }
+
+    /// Whether to fit `footage` (upright size) into `output`.
+    public func fits(footage: CGSize, output: CGSize) -> Bool {
+        switch self {
+        case .fill: false
+        case .fit: true
+        case .auto: (footage.width > footage.height) != (output.width > output.height)
+        }
+    }
 }
 
 /// A graphic shown over the footage for a stretch of time.
@@ -290,6 +340,7 @@ public struct Project: Codable, Hashable, Sendable {
     public var footage: Footage?
     public var captions: CaptionSettings
     public var beats: [Beat]
+    public var framing: Framing = .auto
 
     public init(title: String, kind: ProjectKind = .explainer, skill: String? = nil,
                 aspect: AspectPreset = .landscape16x9, fps: Int = 30,
@@ -301,7 +352,7 @@ public struct Project: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, title, kind, skill, aspect, fps, style, voice, scenes, footage, captions, beats
+        case version, title, kind, skill, aspect, fps, style, voice, scenes, footage, captions, beats, framing
     }
 
     /// Reads version 1 files too (no kind, skill, footage, captions or beats).
@@ -318,6 +369,7 @@ public struct Project: Codable, Hashable, Sendable {
         footage = try c.decodeIfPresent(Footage.self, forKey: .footage)
         captions = try c.decodeIfPresent(CaptionSettings.self, forKey: .captions) ?? .init()
         beats = try c.decodeIfPresent([Beat].self, forKey: .beats) ?? []
+        framing = try c.decodeIfPresent(Framing.self, forKey: .framing) ?? .auto
     }
 
     public var format: RenderFormat { aspect.format(fps: fps) }

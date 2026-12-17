@@ -112,3 +112,29 @@ App memory with a preview playing: ~190 MB.
 **Template fixes from testing:** whiteboard strokes (underline and bullets were
 dashed because of `non-scaling-stroke`), whiteboard now fills the frame, and
 diagram labels share one size and stay inside the frame.
+
+## First real footage test (iPhone, 89 s, portrait HEVC + spatial audio)
+
+| Step | Result |
+|---|---|
+| Import + on-device transcription | 155 words in 1.6 s; 3 mishearings ("train" for "drain") |
+| Graphics plan, local Qwen2.5-VL 7B | 18 s |
+| Export 9:16 | 36 s (2.5× realtime), 30 MB peak; rotation, sync and stereo track correct |
+| Export 16:9 (overlay cached) | 12.5 s, 89 MB peak |
+
+Fixed from this test:
+- **Framing.** Portrait footage in a 16:9 frame was cropped to eyes and nose.
+  New `framing` setting (Automatic / Fill / Fit with blurred background);
+  Automatic fits when footage and output orientations differ. The live player
+  matches (blurred backdrop layer).
+- **Nameless lower third** ("unknown") no longer appears; a lower third needs a
+  speaker name. Placeholder roles are dropped.
+- **Stat cards for spoken figures** are added even when the model misses them
+  ("15% missing"); "100%" is skipped; callouts that are just a number are dropped.
+  Graphics stay up at least 2.5 s.
+- **Transcript correction**: a pencil on each transcript line; same word count
+  keeps timings, otherwise the line's time is shared by word length. Captions
+  update immediately.
+
+Still weak: the 7B model's callout wording (single words like "settings").
+A larger planning model is the fix, not more prompt rules.

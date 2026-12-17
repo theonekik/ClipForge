@@ -7,6 +7,13 @@ import SwiftUI
 struct TalkingHeadWorkspace: View {
     @Bindable var model: AppModel
 
+    private var fitted: Bool {
+        guard let f = model.project.footage else { return false }
+        let out = model.project.format
+        return model.project.framing.fits(footage: CGSize(width: f.width, height: f.height),
+                                          output: CGSize(width: out.width, height: out.height))
+    }
+
     var body: some View {
         NavigationSplitView {
             BeatList(model: model)
@@ -18,7 +25,8 @@ struct TalkingHeadWorkspace: View {
                         Color(nsColor: .underPageBackgroundColor)
                         if let playback = model.playback, let catalog = model.catalog {
                             OverlayPlayer(playback: playback, entry: catalog.entry("th-overlay"), root: catalog.root,
-                                          params: TalkingHead.overlayParams(model.project), format: model.project.format)
+                                          params: TalkingHead.overlayParams(model.project), format: model.project.format,
+                                          fitted: fitted)
                                 .aspectRatio(CGFloat(model.project.format.width) / CGFloat(model.project.format.height),
                                              contentMode: .fit)
                                 .overlay { if model.showSafeArea { SafeAreaGuide(aspect: model.project.aspect) } }
@@ -110,6 +118,7 @@ struct OverlayPlayer: NSViewRepresentable {
     let root: URL
     let params: [String: JSONValue]
     let format: RenderFormat
+    var fitted = false
 
     func makeNSView(context: Context) -> OverlayPlayerView {
         let view = OverlayPlayerView()
@@ -120,6 +129,7 @@ struct OverlayPlayer: NSViewRepresentable {
     func updateNSView(_ view: OverlayPlayerView, context: Context) {
         if view.playerLayer.player !== playback.player { view.playerLayer.player = playback.player }
         playback.onTick = { [weak view] t in view?.seek(t) }
+        view.setFitted(fitted, player: playback.player)
         view.load(entry: entry, root: root, params: params, format: format, currentTime: playback.currentTime)
     }
 }
@@ -127,6 +137,8 @@ struct OverlayPlayer: NSViewRepresentable {
 /// The footage with the overlay frames (from the export renderer) on top.
 final class OverlayPlayerView: NSView {
     let playerLayer = AVPlayerLayer()
+    /// Blurred, enlarged copy behind the footage when it is fitted, as in the export.
+    let backdropLayer = AVPlayerLayer()
     private let overlay = RenderedFrameView()
     private var currentTime: Double = 0
 
@@ -134,6 +146,10 @@ final class OverlayPlayerView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
+        layerUsesCoreImageFilters = true
+        backdropLayer.videoGravity = .resizeAspectFill
+        backdropLayer.isHidden = true
+        layer?.addSublayer(backdropLayer)
         playerLayer.videoGravity = .resizeAspectFill
         layer?.addSublayer(playerLayer)
         addSubview(overlay)
@@ -145,11 +161,24 @@ final class OverlayPlayerView: NSView {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
+        backdropLayer.frame = bounds
+        if let blur = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: bounds.height / 40]),
+           let dim = CIFilter(name: "CIColorControls", parameters: [kCIInputBrightnessKey: -0.12, kCIInputSaturationKey: 0.9]) {
+            backdropLayer.filters = [blur, dim]
+        }
         CATransaction.commit()
         overlay.frame = bounds
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func setFitted(_ fitted: Bool, player: AVPlayer) {
+        if backdropLayer.player !== player { backdropLayer.player = player }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        backdropLayer.isHidden = !fitted
+        playerLayer.videoGravity = fitted ? .resizeAspect : .resizeAspectFill
+        CATransaction.commit()
+    }
 
     func load(entry: URL, root: URL, params: [String: JSONValue], format: RenderFormat, currentTime: Double) {
         self.currentTime = currentTime
@@ -187,6 +216,13 @@ struct Transport: View {
 
 struct TalkingHeadInspector: View {
     @Bindable var model: AppModel
+    @State private var editingLine: Int?
+    @State private var draft = ""
+
+    private func commit(_ line: TranscriptLines.Line) {
+        model.project.footage?.replaceWords(line.range, with: draft)
+        editingLine = nil
+    }
 
     var body: some View {
         Form {
@@ -253,25 +289,46 @@ struct TalkingHeadInspector: View {
                 ForEach(CaptionSettings.Position.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .disabled(model.project.captions.style == .off)
+            Picker("Framing", selection: $model.project.framing) {
+                ForEach(Framing.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
         }
     }
 
     @ViewBuilder private var transcriptSection: some View {
         if let footage = model.project.footage {
             Section {
-                ForEach(Array(TranscriptLines.lines(footage.words).enumerated()), id: \.offset) { _, line in
-                    Button { model.playback?.seek(line.start) } label: {
+                ForEach(Array(TranscriptLines.lines(footage.words).enumerated()), id: \.offset) { n, line in
+                    if editingLine == n {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            TextField("Line", text: $draft, axis: .vertical).lineLimit(1...5)
+                                .onSubmit { commit(line) }
+                            HStack {
+                                Button("Cancel") { editingLine = nil }
+                                Button("Save") { commit(line) }.keyboardShortcut(.defaultAction)
+                            }
+                        }
+                    } else {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(timecode(line.start)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            Text(line.text).multilineTextAlignment(.leading)
+                            Button { model.playback?.seek(line.start) } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(timecode(line.start)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    Text(line.text).multilineTextAlignment(.leading)
+                                    Spacer(minLength: 0)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Button { draft = line.text; editingLine = n } label: { Image(systemName: "pencil") }
+                                .buttonStyle(.borderless).help("Correct this line")
                         }
                     }
-                    .buttonStyle(.plain)
                 }
             } header: {
                 Text("Transcript · \(footage.words.count) words")
             } footer: {
-                Text("Transcribed on this Mac. Click a line to jump there.").foregroundStyle(.secondary)
+                Text("Transcribed on this Mac. Click a line to jump there; use the pencil to correct words, which updates the captions.")
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -288,15 +345,15 @@ struct TalkingHeadInspector: View {
 }
 
 enum TranscriptLines {
-    static func lines(_ words: [TimedWord]) -> [(start: Double, text: String)] {
-        var out: [(Double, String)] = [], current: [TimedWord] = []
-        for w in words {
-            current.append(w)
-            if w.text.last.map({ ".?!".contains($0) }) == true || current.count >= 18 {
-                out.append((current[0].start, current.map(\.text).joined(separator: " "))); current = []
-            }
+    struct Line { let start: Double; let range: Range<Int>; let text: String }
+
+    static func lines(_ words: [TimedWord]) -> [Line] {
+        var out: [Line] = [], first = 0
+        for (i, w) in words.enumerated() where w.text.last.map({ ".?!".contains($0) }) == true || i - first + 1 >= 18 || i == words.count - 1 {
+            out.append(Line(start: words[first].start, range: first..<(i + 1),
+                            text: words[first...i].map(\.text).joined(separator: " ")))
+            first = i + 1
         }
-        if !current.isEmpty { out.append((current[0].start, current.map(\.text).joined(separator: " "))) }
         return out
     }
 }
