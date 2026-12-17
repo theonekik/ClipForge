@@ -191,11 +191,13 @@ extension AppModel {
         saveNow()
         let project = self.project
         let formats = only.map { [$0] } ?? project.exportFormats
-        for aspect in formats {
-            activity.run("Export \(aspect.shortLabel) · \(project.title)") { [weak self] job in
-                let exporter = FacelessExporter(package: package, templates: catalog, looks: looks)
+        // One job, shapes one after another: they share the cache and the Mac's GPU.
+        activity.run("Export \(formats.map(\.shortLabel).joined(separator: " + ")) · \(project.title)") { [weak self] job in
+            let exporter = FacelessExporter(package: package, templates: catalog, looks: looks)
+            for (n, aspect) in formats.enumerated() {
                 let url = try await exporter.export(project, aspect: aspect) { p in
-                    job.fraction = p.fraction; job.detail = p.message
+                    job.fraction = (Double(n) + p.fraction) / Double(formats.count)
+                    job.detail = "\(aspect.shortLabel): \(p.message)"
                 }
                 job.result = url
                 self?.lastExport = url

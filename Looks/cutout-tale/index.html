@@ -141,6 +141,11 @@ function prepare(raw, index) {
   });
   // A list or a two-card comparison takes the stage: one character at most.
   if (ov.some((o) => o.kind === "list" || o.kind === "versus") && cast.length > 1) cast = cast.slice(0, 1);
+  // Two pop-ins saying the same thing (a counter "4.7 hops" and a big word
+  // "4.7 hops") read as a stutter: keep the first.
+  const said = new Set(), norm = (o) => String(o.kind === "counter" ? (o.prefix || "") + o.value + (o.suffix || "") : o.text || o.icon || "")
+    .toLowerCase().replace(/[^a-z0-9.]/g, "");
+  ov = ov.filter((o) => { const k = norm(o); if (k && said.has(k)) return false; said.add(k); return true; });
   s.castL = cast; s.ov = ov;
   // Someone talking needs someone to talk to: a lone speaker gets a listener.
   const speaks = ov.some((o) => o.kind === "bubble") || /\?\s*$/.test(String(s.text || ""));
@@ -252,7 +257,8 @@ function layout(s) {
       }
       if (pos) { k = kk; break; }
     }
-    if (!pos) { pos = cands[0]; k = 0.68; }
+    // No room left: leave it out rather than draw it over something.
+    if (!pos) { if (s.ov.indexOf(o) > 0) { o.dropped = true; continue; } pos = cands[0]; k = 0.68; }
     o.k = k;
     const size = { w: raw.w * OVS * k, h: raw.h * OVS * k };
     o.x = pos[0]; o.y = pos[1];
@@ -310,7 +316,7 @@ function vary(list) {
 const shots = P.shots.length ? vary(P.shots).map(prepare) : [prepare({ start: 0, end: P.duration, text: "", words: [] }, 0)];
 // Sounds for the host to mix, one per pop-in.
 const SFX = { tag: "pop", icon: "pop", bubble: "pop", think: "pop", stamp: "thump", bigword: "whoosh", caption: "whoosh", counter: "tick", list: "tick", versus: "whoosh" };
-window.EV = shots.flatMap((s) => s.ov.map((o) => ({ t: s.start + o.at, sfx: SFX[o.kind] || "pop", gain: o.kind === "stamp" ? -11 : -15 })));
+window.EV = shots.flatMap((s) => s.ov.filter((o) => !o.dropped).map((o) => ({ t: s.start + o.at, sfx: SFX[o.kind] || "pop", gain: o.kind === "stamp" ? -11 : -15 })));
 
 function shotAt(t) {
   let lo = 0, hi = shots.length - 1;
@@ -418,6 +424,7 @@ function render(t) {
   // Overlays stay where layout put them (inside the frame, off faces).
   c.save();
   for (const o of s.ov) {
+    if (o.dropped) continue;
     if (OVS * o.k * o.boost === 1) { drawOverlay(o, lt, s); continue; }
     c.save(); c.translate(o.x, o.y); c.scale(OVS * o.k * o.boost); c.translate(-o.x, -o.y); drawOverlay(o, lt, s); c.restore();
   }
@@ -431,7 +438,7 @@ function render(t) {
 
 window.TEXTS = (t) => {
   const s = shotAt(t), lt = t - s.start;
-  return s.ov.filter((o) => lt >= o.at).map((o, i) => ({ id: `${s.start.toFixed(2)}-${i}`, text: o.text,
+  return s.ov.filter((o) => !o.dropped && lt >= o.at).map((o, i) => ({ id: `${s.start.toFixed(2)}-${i}`, text: o.text,
     x0: o.box.x0 * unit, y0: o.box.y0 * unit, x1: o.box.x1 * unit, y1: o.box.y1 * unit }));
 };
 window.DUR = P.duration;

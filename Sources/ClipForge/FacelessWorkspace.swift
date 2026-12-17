@@ -134,7 +134,9 @@ struct FacelessOutline: View {
             if let plan {
                 ForEach(Array(plan.shotsByChapter.enumerated()), id: \.offset) { ci, range in
                     Section {
-                        ForEach(range, id: \.self) { i in
+                        // Keyed by shot id: index keys left stale rows after opening another project.
+                        ForEach(range.map { (i: $0, id: plan.shots[$0].id) }, id: \.id) { item in
+                            let i = item.i
                             ShotRow(index: i, time: i < timings.count ? timings[i].start : 0,
                                     text: plan.words(of: i).map(\.text).joined(separator: " "),
                                     shot: plan.shots[i])
@@ -296,7 +298,8 @@ final class FilmPlayerView: NSView {
                 guard !Task.isCancelled, key == loadedKey else { return }
                 duration = d; ready = true
                 // The film fades in from black; show a real frame when parked at the start.
-                seek(wanted ?? (t < 0.5 ? 0.6 : t))
+                let at = wanted ?? t
+                seek(at < 0.5 ? 0.6 : at)
             } catch { FileHandle.standardError.write(Data("film preview: \(error)\n".utf8)) }
         }
     }
@@ -335,7 +338,7 @@ struct ShotTimeline: View {
             ScrollView(.horizontal) {
                 ZStack(alignment: .topLeading) {
                     HStack(spacing: 2) {
-                        ForEach(Array(timings.enumerated()), id: \.offset) { i, t in
+                        ForEach(Array(zip(timings.indices, timings)).filter { $0.0 < plan!.shots.count }, id: \.0) { i, t in
                             let shot = plan!.shots[i]
                             let selected = shot.id == model.selectedShot
                             VStack(alignment: .leading, spacing: 2) {
