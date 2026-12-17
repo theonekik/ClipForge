@@ -11,6 +11,7 @@ final class AppModel {
     var project: Project { didSet { if project != oldValue { scheduleSave() } } }
     let catalog: TemplateCatalog?
     let skills: SkillCatalog
+    let skillThumbnails = SkillThumbnails()
     var selection: VideoScene.ID?
     /// Talking head: the selected graphic, and the footage player.
     var selectedBeat: Beat.ID?

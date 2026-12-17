@@ -48,6 +48,7 @@ struct TalkingHeadWorkspace: View {
 
 struct BeatList: View {
     @Bindable var model: AppModel
+    @State private var confirmReplace = false
 
     var body: some View {
         List(selection: $model.selectedBeat) {
@@ -79,10 +80,16 @@ struct BeatList: View {
             if let beat = model.project.beats.first(where: { $0.id == id }) { model.playback?.seek(beat.start + 0.5) }
         }
         .onDeleteCommand { model.deleteSelectedBeat() }
+        .confirmationDialog("Replace all \(model.project.beats.count) graphics with new suggestions?",
+                            isPresented: $confirmReplace) {
+            Button("Replace Graphics", role: .destructive) { Task { await model.suggestGraphics() } }
+        } message: {
+            Text("Your edits to the current graphics will be lost. Planning model: \(model.settings.model(for: .planning)?.name ?? "built-in rules").")
+        }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 Button {
-                    Task { await model.suggestGraphics() }
+                    if model.project.beats.isEmpty { Task { await model.suggestGraphics() } } else { confirmReplace = true }
                 } label: {
                     Label(model.busyStatus ?? "Suggest Graphics", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
                 }

@@ -62,6 +62,13 @@ public final class TemplateRenderer: NSObject, WKNavigationDelegate {
         window.orderBack(nil)
     }
 
+    /// Take the hidden window off screen with the renderer, or it outlives it.
+    isolated deinit {
+        webView.navigationDelegate = nil
+        window.orderOut(nil)
+        window.close()
+    }
+
     private var scale: CGFloat { window.backingScaleFactor }
 
     public func resize(to format: RenderFormat) {

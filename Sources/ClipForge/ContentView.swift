@@ -198,7 +198,8 @@ struct SceneRow: View {
                     } else if let n = scene.narration, narrationCurrent {
                         Label(String(format: "%.1f s", n.duration), systemImage: "waveform").labelStyle(.titleAndIcon)
                     } else if !narrationCurrent {
-                        Label("needs narration", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                        Label(scene.narration == nil ? "Not narrated" : "Narration out of date", systemImage: "waveform.slash")
+                            .labelStyle(.titleAndIcon)
                     }
                     if scene.narration?.usedFallback == true {
                         Image(systemName: "arrow.triangle.branch").foregroundStyle(.orange)

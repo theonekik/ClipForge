@@ -6,6 +6,7 @@
   "mode": "explainer",
   "status": "ready",
   "defaultAspect": "portrait9x16",
+  "thumbnail": "big-number",
   "templates": ["kinetic-title", "big-number", "key-points", "end-card"],
   "examplePrompt": "Our open-source project's year: 12,400 stars, 310 contributors, 1.2 million downloads",
   "rules": [

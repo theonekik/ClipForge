@@ -186,3 +186,34 @@ Tested on a 4-scene project at 9:16 and 16:9 against frames checked by eye
   With this, both models match the ground truth on all 8 frames.
 - Replies were being cut off (600-token cap → 1500) and failing to parse when a
   model omitted an issue field (fields now default).
+
+## App icon, dark mode and design review
+
+- **Icon:** `Support/AppIcon.icon` (Icon Composer format: a white play triangle
+  struck by a spark, on the brand red-orange). `actool` compiles it in
+  `build-app.sh` into `Assets.car` with macOS 26's default, dark, clear and
+  tinted variants, plus an `.icns` fallback. Preview: `docs/images/app-icon.png`.
+- **Accent colour:** `Support/Assets.xcassets/AccentColor` (#C63E27 light,
+  #EC6A4A dark), set as the app's accent, so selection, focus rings and
+  default buttons match the icon and templates instead of the system blue.
+- **Dark mode:** all UI uses semantic colours; Settings → General adds an
+  Appearance choice (System, Light, Dark). Video previews and exports are
+  unaffected.
+
+Design review against [impeccable](https://github.com/pbakaus/impeccable)
+(Operate mode: a tool should disappear into the task; native controls;
+restrained colour; accent for selection and state only):
+
+- Already in line: native SwiftUI controls throughout, SF Symbols only,
+  semantic colours, standard sidebar / preview / inspector layout.
+- Fixed: every scene row said "needs narration" in orange; state is now
+  plain secondary text, with orange kept for real problems (fallback voice,
+  failed review).
+- Fixed: the skill gallery was a grid of identical icon + heading + text
+  cards; each card now shows a real rendered frame of that skill's look.
+- Fixed: Suggest Graphics replaced every graphic, edits included, with no
+  warning; it now asks first when graphics exist.
+- Fixed: off-screen renderers left their hidden window open after release.
+- Still to do (templates, not the app): the title, big-number and end-card
+  templates leave most of the frame empty, and the title template's kicker
+  above the headline is a pattern impeccable rejects outright.

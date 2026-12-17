@@ -18,6 +18,11 @@ public struct Skill: Codable, Hashable, Sendable, Identifiable {
     public var rules: [String]
     public var examplePrompt: String?
     public var style: ProjectStyle?
+    /// The template whose final frame shows this skill's look in the gallery.
+    public var thumbnail: String?
+    public var thumbnailTemplate: String? {
+        thumbnail ?? templates.first { $0 != "end-card" } ?? templates.first
+    }
 
     public var isReady: Bool { status == .ready }
 }

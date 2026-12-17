@@ -6,6 +6,7 @@
   "mode": "explainer",
   "status": "ready",
   "defaultAspect": "landscape16x9",
+  "thumbnail": "diagram-reveal",
   "templates": ["kinetic-title", "diagram-reveal", "key-points", "end-card"],
   "examplePrompt": "How a request travels from your browser to a web server and back",
   "rules": [

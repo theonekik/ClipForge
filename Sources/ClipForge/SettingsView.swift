@@ -7,6 +7,7 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
+            Tab("General", systemImage: "gearshape") { GeneralSettings() }
             Tab("Voices", systemImage: "waveform") { VoicesSettings(model: model) }
             Tab("Models", systemImage: "cpu") { ModelsSettings(model: model) }
         }
@@ -280,4 +281,23 @@ struct KeyField: View {
 func optional(_ binding: Binding<String?>) -> Binding<String> {
     Binding(get: { binding.wrappedValue ?? "" },
             set: { binding.wrappedValue = $0.isEmpty ? nil : $0 })
+}
+
+struct GeneralSettings: View {
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(Appearance.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("System follows your Mac's light or dark setting. Video previews and exports are unaffected.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
 }

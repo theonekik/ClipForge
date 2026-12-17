@@ -16,6 +16,12 @@ cp Support/ClipForge-Info.plist $app/Contents/Info.plist
 rsync -a --delete --exclude '.DS_Store' Templates/ $app/Contents/Resources/Templates/
 rsync -a --delete --exclude '.DS_Store' Skills/ $app/Contents/Resources/Skills/
 
+# App icon (Icon Composer document: light, dark, clear and tinted) and the accent
+# colour → Assets.car, plus an .icns fallback.
+xcrun actool --compile $app/Contents/Resources --platform macosx --minimum-deployment-target 26.0 \
+  --app-icon AppIcon --accent-color AccentColor --output-partial-info-plist build/icon-partial.plist \
+  Support/AppIcon.icon Support/Assets.xcassets >/dev/null
+
 # Sign with the first Apple Development identity if there is one, else ad hoc.
 identity=$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/{print $2; exit}')
 codesign --force --options runtime --timestamp=none --sign "${identity:--}" $app

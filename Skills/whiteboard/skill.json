@@ -6,6 +6,7 @@
   "mode": "explainer",
   "status": "ready",
   "defaultAspect": "landscape16x9",
+  "thumbnail": "whiteboard",
   "templates": ["whiteboard", "end-card"],
   "examplePrompt": "The 50/30/20 budgeting rule in one minute",
   "style": {"background": "#FBFAF7", "ink": "#1F2A44", "accent": "#E4572E", "muted": "#9AA0AA"},

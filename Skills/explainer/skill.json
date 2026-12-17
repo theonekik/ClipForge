@@ -6,6 +6,7 @@
   "mode": "explainer",
   "status": "ready",
   "defaultAspect": "landscape16x9",
+  "thumbnail": "kinetic-title",
   "templates": ["kinetic-title", "key-points", "diagram-reveal", "big-number", "whiteboard", "end-card"],
   "examplePrompt": "Why your phone battery drains faster in the cold",
   "rules": [

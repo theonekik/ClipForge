@@ -7,11 +7,14 @@ import UniformTypeIdentifiers
 struct ClipForgeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
 
     var body: some Scene {
         Window("ClipForge", id: "main") {
             ContentView(model: model)
                 .frame(minWidth: 1100, minHeight: 640)
+                .onAppear { appearance.apply() }
+                .onChange(of: appearance) { appearance.apply() }
         }
         .defaultSize(width: 1440, height: 860)
         .commands {
@@ -65,6 +68,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Run as a regular app even when launched as a bare executable (swift run).
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+    }
+}
+
+/// System, Light or Dark, set in Settings → General.
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    static let key = "appearance"
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+    func apply() {
+        NSApp.appearance = switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
     }
 }
 
