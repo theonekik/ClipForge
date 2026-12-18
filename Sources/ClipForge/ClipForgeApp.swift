@@ -61,7 +61,7 @@ struct ClipForgeApp: App {
         }
 
         Settings {
-            SettingsView(model: model)
+            SettingsView(model: model).studioSurface()
         }
     }
 

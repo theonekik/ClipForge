@@ -15,14 +15,14 @@ struct TalkingHeadWorkspace: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        StudioSplit(width: 260) {
             BeatList(model: model)
                 .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 340)
         } detail: {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     ZStack {
-                        Color(nsColor: .underPageBackgroundColor)
+                        Theme.stageDark
                         if let playback = model.playback, let catalog = model.catalog {
                             OverlayPlayer(playback: playback, entry: catalog.entry("th-overlay"), root: catalog.root,
                                           params: TalkingHead.overlayParams(model.project), format: model.project.format,

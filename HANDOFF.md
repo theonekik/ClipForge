@@ -150,7 +150,7 @@ New videos default to 1 minute (`FacelessRequest.minutes`, `ChannelPreset.minute
 
 ## 7a. Interface restyle to the owner's reference (DONE in 0.6.2, with rename to "ClipForge Studio")
 
-Shipped: Theme.swift palette + `StudioBackdrop` + `.panel()`; labelled sidebar (Home, Projects page = HomeView(allProjects:), Styles, Templates/Create open New Video, AI status pill, Settings); new Home. Appearance setting key is now `appearance.studio`, default Dark. Bundle name/display name "ClipForge Studio"; bundle file stays /Applications/ClipForge.app and bundle id unchanged (Keychain trust). Not yet screenshot-checked: the faceless workspace stages, sheets and Settings in the new theme, and light mode; do that next.
+Shipped: Theme.swift palette + `StudioBackdrop` + `.panel()`; labelled sidebar (Home, Projects page = HomeView(allProjects:), Styles, Templates/Create open New Video, AI status pill, Settings); new Home. Appearance setting key is now `appearance.studio`, default Dark. Bundle name/display name "ClipForge Studio"; bundle file stays /Applications/ClipForge.app and bundle id unchanged (Keychain trust). Inner pages use `.studioSurface()` (backdrop, see-through lists and forms) and `StudioSplit` instead of NavigationSplitView; checked: Home, faceless Pictures stage, Styles, Settings. Not yet checked: light mode, other stages, New Video and Looks sheets, talking-head and explainer workspaces.
 
 Original plan:
 

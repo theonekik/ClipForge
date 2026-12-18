@@ -23,6 +23,8 @@ enum Theme {
     static let canvasDark = Color(red: 0.055, green: 0.035, blue: 0.11)
     static let railDark = Color(red: 0.085, green: 0.055, blue: 0.16)
     static let panelDark = Color(red: 0.13, green: 0.085, blue: 0.24)
+    /// Behind the video player.
+    static let stageDark = Color(red: 0.035, green: 0.02, blue: 0.08)
 }
 
 /// The window's backdrop: deep violet with the reference's orange-violet glow top right.
@@ -40,6 +42,29 @@ struct StudioBackdrop: View {
             .ignoresSafeArea()
         } else {
             Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+        }
+    }
+}
+
+/// A page or sheet in the Studio look: violet backdrop, lists and forms see-through.
+struct StudioSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        content.scrollContentBackground(.hidden).background { StudioBackdrop() }
+    }
+}
+
+/// Sidebar + detail without NavigationSplitView's own grey backgrounds.
+struct StudioSplit<Sidebar: View, Detail: View>: View {
+    var width: CGFloat = 236
+    @ViewBuilder var sidebar: Sidebar
+    @ViewBuilder var detail: Detail
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: width).frame(maxHeight: .infinity)
+                .background(scheme == .dark ? AnyShapeStyle(Theme.railDark.opacity(0.55)) : AnyShapeStyle(.background.secondary))
+            Divider().opacity(0.4)
+            detail.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -63,6 +88,7 @@ struct PanelBackground: ViewModifier {
 }
 
 extension View {
+    func studioSurface() -> some View { modifier(StudioSurface()) }
     func panel(radius: CGFloat = 14, highlighted: Bool = false) -> some View {
         modifier(PanelBackground(radius: radius, highlighted: highlighted))
     }

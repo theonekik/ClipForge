@@ -15,7 +15,8 @@ struct ContentView: View {
             Divider().opacity(0.4)
             page
         }
-        .background { StudioBackdrop() }
+        .studioSurface()
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .navigationTitle(model.page != .video || model.package == nil ? "ClipForge Studio" : model.project.title)
         .navigationSubtitle(model.page != .video || model.package == nil ? "" : subtitle)
         .toolbar { if model.package != nil, model.page == .video { toolbar } }
@@ -35,7 +36,7 @@ struct ContentView: View {
             } else if model.project.kind == .talkingHead {
                 TalkingHeadWorkspace(model: model)
             } else {
-                NavigationSplitView {
+                StudioSplit(width: 250) {
                     SceneList(model: model)
                         .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
                 } detail: {
@@ -58,10 +59,10 @@ private struct Sheets: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-        .sheet(isPresented: $model.showNewVideo) { NewVideoView(model: model) }
-        .sheet(isPresented: $model.showLooks) { LooksSheet(model: model) }
-        .sheet(isPresented: $model.showCleanup) { CleanupSheet(model: model) }
-        .sheet(isPresented: $model.showUsage) { UsageSheet(model: model) }
+        .sheet(isPresented: $model.showNewVideo) { NewVideoView(model: model).studioSurface() }
+        .sheet(isPresented: $model.showLooks) { LooksSheet(model: model).studioSurface() }
+        .sheet(isPresented: $model.showCleanup) { CleanupSheet(model: model).studioSurface() }
+        .sheet(isPresented: $model.showUsage) { UsageSheet(model: model).studioSurface() }
         .confirmationDialog(exportDialogTitle, isPresented: $model.confirmExportBeforeLook) {
             Button("Export in \(model.currentLook?.name ?? "Current Look")") { model.exportFaceless(anyway: true) }
             Button("Wait", role: .cancel) {}
@@ -285,7 +286,7 @@ struct PreviewPane: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Color(nsColor: .underPageBackgroundColor)
+                Theme.stageDark
                 if let catalog = model.catalog, let i = model.selectedIndex {
                     let scene = model.project.scenes[i]
                     let format = model.project.format

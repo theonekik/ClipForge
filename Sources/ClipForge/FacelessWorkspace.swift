@@ -11,7 +11,7 @@ struct FacelessWorkspace: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        NavigationSplitView {
+        StudioSplit {
             ChapterRail(model: model)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 236, max: 300)
         } detail: {
@@ -212,7 +212,7 @@ struct FilmPlayerArea: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Color(white: 0.11)
+                Theme.stageDark
                 if let playback = model.playback, let plan = model.project.faceless, let look = model.currentLook,
                    let looks = model.looks, let catalog = model.catalog, let package = model.package {
                     let aspect = model.previewAspect

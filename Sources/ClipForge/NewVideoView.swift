@@ -424,7 +424,7 @@ struct FacelessForm: View {
                 } back: {
                     pitchTask?.cancel(); pitches = nil; pitchStatus = nil
                 }
-                .background(.background)
+                .background(.ultraThinMaterial)
             }
         }
         .onAppear {
