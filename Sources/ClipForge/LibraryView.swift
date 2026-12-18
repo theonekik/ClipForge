@@ -19,6 +19,8 @@ struct LibraryView: View {
         let formats: String
         let length: Double
         let modified: Date
+        /// A movie or image to take the card's picture from.
+        var picture: URL? = nil
     }
 
     var body: some View {
@@ -54,14 +56,28 @@ struct LibraryView: View {
         dismissWindow(id: "library")
     }
 
-    private func reload() {
+    private func reload() { items = Self.load(model) }
+
+    /// Every video: the projects folder, recent documents and the open one, newest first.
+    static func picture(_ project: Project, url: URL, looks: LookCatalog?) -> URL? {
+        let pkg = ProjectPackage(url: url)
+        let exports = ((try? FileManager.default.contentsOfDirectory(at: pkg.exports, includingPropertiesForKeys: nil)) ?? [])
+            .filter { ["mp4", "mov"].contains($0.pathExtension.lowercased()) && !$0.lastPathComponent.contains(".partial") }
+            .sorted { a, b in a.lastPathComponent.contains("16x9") && !b.lastPathComponent.contains("16x9") }
+        if let e = exports.first { return e }
+        if let f = project.footage { return pkg.media.appendingPathComponent(f.file) }
+        if let look = project.faceless?.look { return looks?.poster(look) }
+        return nil
+    }
+
+    static func load(_ model: AppModel) -> [Item] {
         let dir = AppModel.newProjectURL(title: "x").deletingLastPathComponent()
         var urls = Set((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil))?
             .filter { $0.pathExtension == "clipforge" } ?? [])
         for u in NSDocumentController.shared.recentDocumentURLs where u.pathExtension == "clipforge" { urls.insert(u) }
         if let u = model.package?.url { urls.insert(u) }
         let looks = model.looks
-        items = urls.compactMap { url in
+        return urls.compactMap { url in
             guard let project = try? ProjectPackage(url: url).load() else { return nil }
             let date = (try? FileManager.default.attributesOfItem(atPath: url.appendingPathComponent("project.json").path)[.modificationDate] as? Date)
                 ?? .distantPast
@@ -78,7 +94,8 @@ struct LibraryView: View {
                         kind: project.kind == .faceless ? "Faceless" : project.kind == .talkingHead ? "Talking head" : "Explainer",
                         look: plan.flatMap { looks?.look($0.look)?.name } ?? project.skill ?? "",
                         stage: stage, formats: project.exportFormats.map(\.shortLabel).joined(separator: " "),
-                        length: plan?.voiceTrack != nil ? plan!.duration : project.footage?.duration ?? 0, modified: date)
+                        length: plan?.voiceTrack != nil ? plan!.duration : project.footage?.duration ?? 0, modified: date,
+                        picture: Self.picture(project, url: url, looks: looks))
         }.sorted { $0.modified > $1.modified }
     }
 }

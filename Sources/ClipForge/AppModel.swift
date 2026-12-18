@@ -56,7 +56,7 @@ final class AppModel {
     private var saveTask: Task<Void, Never>?
     private var exportTask: Task<Void, Never>?
     private var pipeline: ExportPipeline?
-    private static let lastProjectKey = "lastProjectPath"
+    static let lastProjectKey = "lastProjectPath"
 
     init() {
         catalog = TemplateCatalog.locateRoot().flatMap { try? TemplateCatalog(root: $0) }
@@ -69,13 +69,8 @@ final class AppModel {
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "--project"), i + 1 < args.count {
             open(URL(fileURLWithPath: args[i + 1]))
-        } else if let path = UserDefaults.standard.string(forKey: Self.lastProjectKey),
-                  FileManager.default.fileExists(atPath: path) {
-            open(URL(fileURLWithPath: path))
-        } else {
-            create(at: Self.newProjectURL(title: "Untitled"))
-            showNewVideo = true
         }
+        // Otherwise: the start screen (package is nil), with the last video one click away.
         Task { await refreshVoices() }
     }
 
@@ -96,6 +91,16 @@ final class AppModel {
             let pkg = ProjectPackage(url: url)
             adopt(pkg, try pkg.load())
         } catch { errorMessage = "Couldn't open \(url.lastPathComponent): \(error.localizedDescription)" }
+    }
+
+    /// Saves and goes back to the start screen.
+    func closeProject() {
+        saveNow()
+        package = nil
+        pipeline = nil
+        playback = nil
+        project = .sample()
+        lastExport = nil
     }
 
     private func adopt(_ pkg: ProjectPackage, _ project: Project) {

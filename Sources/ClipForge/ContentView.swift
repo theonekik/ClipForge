@@ -11,7 +11,9 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if model.project.kind == .faceless {
+            if model.package == nil {
+                HomeView(model: model)
+            } else if model.project.kind == .faceless {
                 FacelessWorkspace(model: model)
             } else if model.project.kind == .talkingHead {
                 TalkingHeadWorkspace(model: model)
@@ -29,9 +31,9 @@ struct ContentView: View {
                 }
             }
         }
-        .navigationTitle(model.project.title)
-        .navigationSubtitle(subtitle)
-        .toolbar { toolbar }
+        .navigationTitle(model.package == nil ? "ClipForge" : model.project.title)
+        .navigationSubtitle(model.package == nil ? "" : subtitle)
+        .toolbar { if model.package != nil { toolbar } }
         .sheet(isPresented: $model.showNewVideo) { NewVideoView(model: model) }
         .sheet(isPresented: $model.showLooks) { LooksSheet(model: model) }
         .sheet(isPresented: $model.showCleanup) { CleanupSheet(model: model) }
@@ -60,6 +62,9 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
+            Button { model.closeProject() } label: { Label("Home", systemImage: "house") }
+                .help("Back to the start screen (⇧⌘H)")
+                .keyboardShortcut("h", modifiers: [.command, .shift])
             LibraryButton()
             Button { model.showNewVideo = true } label: { Label("New Video", systemImage: "plus.rectangle.on.rectangle") }
                 .help("Start a new video")
