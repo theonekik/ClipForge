@@ -16,6 +16,7 @@ cp Support/ClipForge-Info.plist $app/Contents/Info.plist
 rsync -a --delete --exclude '.DS_Store' Templates/ $app/Contents/Resources/Templates/
 rsync -a --delete --exclude '.DS_Store' Skills/ $app/Contents/Resources/Skills/
 rsync -a --delete --exclude '.DS_Store' Looks/ $app/Contents/Resources/Looks/
+cp Support/HeaderLogo.png $app/Contents/Resources/HeaderLogo.png
 
 # A shareable build (SEED=1, used by make-dmg.sh): every downloaded and imported style,
 # the looks built in Studio and the style previews, copied in on the new Mac's first launch.

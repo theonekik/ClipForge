@@ -26,6 +26,7 @@ struct HomeView: View {
             .padding(.horizontal, 36).padding(.vertical, 30)
             .frame(maxWidth: 1240, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(alignment: .top) { if !allProjects { BannerStreak().frame(height: 230) } }
         }
         .task { items = LibraryView.load(model) }
         .confirmationDialog("Move “\(toTrash?.title ?? "")” to the Trash?", isPresented: Binding(
@@ -41,17 +42,27 @@ struct HomeView: View {
         .onChange(of: model.showNewVideo) { items = LibraryView.load(model) }
     }
 
+    /// The icon's artwork alone (no tile), as in the reference header.
+    private static let logo: NSImage? = {
+        let candidates = [Bundle.main.url(forResource: "HeaderLogo", withExtension: "png"),
+                          URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Support/HeaderLogo.png")]
+        return candidates.compactMap { $0 }.lazy.compactMap { NSImage(contentsOf: $0) }.first
+    }()
+
     private var header: some View {
-        HStack(spacing: 16) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 84, height: 84)
-                .shadow(color: Theme.magenta.opacity(0.35), radius: 14, y: 4)
+        HStack(spacing: 14) {
+            Image(nsImage: Self.logo ?? NSApp.applicationIconImage).resizable().aspectRatio(contentMode: .fit)
+                .frame(width: 104, height: 78)
+                .shadow(color: Theme.magenta.opacity(0.35), radius: 12, y: 3)
             VStack(alignment: .leading, spacing: 4) {
-                (Text("ClipForge ").foregroundStyle(.primary) + Text("Studio").foregroundStyle(Theme.amber))
-                    .font(.system(size: 40, weight: .bold))
+                (Text("ClipForge ").foregroundStyle(.primary) + Text("Studio").foregroundStyle(Theme.ember))
+                    .font(.system(size: 42, weight: .bold))
                 Text("Create explainer, talking head and animated videos — fast and easy.")
-                    .font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.lavender)
+                    .font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.lavender)
             }
+            Spacer(minLength: 0)
         }
+        .padding(.vertical, 6)
     }
 
     private func section<C: View>(_ title: String, trailing: AnyView? = nil, @ViewBuilder _ content: () -> C) -> some View {
@@ -72,11 +83,11 @@ struct HomeView: View {
     }
 
     private var starterList: [Starter] {
-        var list = [Starter(id: "faceless", title: "Explainer Video", text: "Turn an idea into a polished explainer", icon: "play.rectangle.fill")]
+        var list = [Starter(id: "faceless", title: "Explainer Video", text: "Turn an idea into a polished explainer", icon: "play.display")]
         let skills: [(String, String, String, String)] = [
             ("talking-head", "Talking Head", "Use your own video with graphics & captions", "person"),
-            ("diagram", "Diagram Animation", "Explain ideas with visual diagrams", "rectangle.connected.to.line.below"),
-            ("whiteboard", "Whiteboard", "Hand-drawn style explainers", "pencil.and.scribble"),
+            ("diagram", "Diagram Animation", "Explain ideas with visual diagrams", "flowchart"),
+            ("whiteboard", "Whiteboard", "Hand-drawn style explainers", "rectangle.and.pencil.and.ellipsis"),
             ("data-story", "Data Story", "Turn data into a story with visuals", "chart.bar.fill"),
         ]
         for (id, title, text, icon) in skills where model.skills.skill(id) != nil {
@@ -93,16 +104,22 @@ struct HomeView: View {
                     else { model.startVideo(skill: s.id) }
                 } label: {
                     VStack(spacing: 10) {
-                        Image(systemName: s.icon).font(.system(size: 30, weight: .regular))
-                            .foregroundStyle(i == 0 ? AnyShapeStyle(Theme.amber) : AnyShapeStyle(Theme.lavender))
-                            .frame(height: 40)
+                        Image(systemName: s.icon).font(.system(size: 36, weight: .regular))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(i == 0 ? AnyShapeStyle(Theme.ember) : AnyShapeStyle(Theme.lavender))
+                            .frame(height: 46)
                         Text(s.title).font(.system(size: 15, weight: .bold)).foregroundStyle(.primary)
-                        Text(s.text).font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text(s.text).font(.system(size: 12)).foregroundStyle(.primary.opacity(0.75))
                             .multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 22)
                     .frame(maxWidth: .infinity, minHeight: 170)
-                    .panel(radius: 14, highlighted: i == 0)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(LinearGradient(
+                        colors: i == 0 ? [Theme.ember.opacity(0.55), Color(red: 0.42, green: 0.16, blue: 0.10).opacity(0.85)]
+                                       : [Theme.violet.opacity(0.38), Theme.panelDark.opacity(0.9)],
+                        startPoint: .top, endPoint: .bottom)))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(i == 0 ? Theme.amber.opacity(0.9) : Theme.lavender.opacity(0.22), lineWidth: i == 0 ? 1.5 : 1))
+                    .shadow(color: i == 0 ? Theme.ember.opacity(0.35) : .clear, radius: 14)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.card)
@@ -128,7 +145,7 @@ struct HomeView: View {
         if !list.isEmpty {
             section("Quick Start", trailing: AnyView(
                 Button { model.page = .styles } label: {
-                    HStack(spacing: 6) { Text("View All Styles"); Image(systemName: "arrow.right") }
+                    HStack(spacing: 6) { Text("View All Templates"); Image(systemName: "arrow.right") }
                         .font(.system(size: 13, weight: .semibold))
                 }.buttonStyle(.plain).foregroundStyle(.primary.opacity(0.85)))) {
                 HStack(spacing: 14) {
@@ -142,11 +159,6 @@ struct HomeView: View {
                                         .padding(.horizontal, 7).padding(.vertical, 3)
                                         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
                                         .foregroundStyle(.white).padding(8)
-                                }
-                                .overlay(alignment: .bottomLeading) {
-                                    Text(q.name).font(.caption.weight(.semibold)).foregroundStyle(.white)
-                                        .padding(.horizontal, 7).padding(.vertical, 3)
-                                        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6)).padding(8)
                                 }
                                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.lavender.opacity(0.18)))
                         }
@@ -302,5 +314,28 @@ struct TrashButton: View {
         .onHover { hover = $0 }
         .frame(width: 60, height: 60, alignment: .topTrailing)
         .contentShape(Rectangle())
+    }
+}
+
+/// The sweeping orange → magenta → violet streak across the top right of Home.
+struct BannerStreak: View {
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            let curve = Path { p in
+                p.move(to: CGPoint(x: w * 0.52, y: h * 1.05))
+                p.addCurve(to: CGPoint(x: w * 1.02, y: -h * 0.1),
+                           control1: CGPoint(x: w * 0.78, y: h * 0.95), control2: CGPoint(x: w * 0.9, y: h * 0.35))
+            }
+            let colors = Gradient(colors: [Theme.violet.opacity(0), Theme.violet.opacity(0.7), Theme.magenta, Theme.ember])
+            ZStack {
+                curve.stroke(LinearGradient(gradient: colors, startPoint: .bottomLeading, endPoint: .topTrailing),
+                             style: StrokeStyle(lineWidth: 46, lineCap: .round)).blur(radius: 34).opacity(0.55)
+                curve.stroke(LinearGradient(gradient: colors, startPoint: .bottomLeading, endPoint: .topTrailing),
+                             style: StrokeStyle(lineWidth: 10, lineCap: .round)).blur(radius: 5).opacity(0.85)
+            }
+        }
+        .allowsHitTesting(false)
+        .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
     }
 }
