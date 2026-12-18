@@ -115,7 +115,7 @@ public enum TalkingHead {
         Reply with JSON only: {"beats":[…]}
         """
         let user = "Video length: \(String(format: "%.1f", footage.duration)) s. Speaker name: \(speaker ?? "unknown — leave name empty").\nTranscript:\n\(lines)"
-        let client = ModelClient(endpoint)
+        let client = ModelClient(endpoint, step: "Talking-head plan")
         var reply = try await client.complete(system: system, messages: [ChatMessage(.user, user)], maxTokens: 1500)
         var (beats, errors) = parseBeats(reply, duration: footage.duration, speaker: speaker)
         if beats.isEmpty, !errors.isEmpty {

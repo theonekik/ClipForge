@@ -87,7 +87,7 @@ public final class FrameReviewer {
                        progress: @MainActor (Int, Int) -> Void = { _, _ in }) async throws -> [SceneReview] {
         guard let endpoint = profile.endpoint else { throw ModelError.shape("bad server address for \(profile.name)") }
         guard profile.vision else { throw ModelError.shape("\(profile.name) is not marked as a vision model") }
-        var client = ModelClient(endpoint)
+        var client = ModelClient(endpoint, step: "Picture review")
         client.jsonMode = false   // some providers refuse JSON mode with images; the parser copes
         let renderer = TemplateRenderer(format: project.format)
         let scenes = project.scenes.filter { ids?.contains($0.id) ?? true }

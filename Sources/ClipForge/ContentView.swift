@@ -37,6 +37,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.showNewVideo) { NewVideoView(model: model) }
         .sheet(isPresented: $model.showLooks) { LooksSheet(model: model) }
         .sheet(isPresented: $model.showCleanup) { CleanupSheet(model: model) }
+        .sheet(isPresented: $model.showUsage) { UsageSheet(model: model) }
         .confirmationDialog(exportDialogTitle, isPresented: $model.confirmExportBeforeLook) {
             Button("Export in \(model.currentLook?.name ?? "Current Look")") { model.exportFaceless(anyway: true) }
             Button("Wait", role: .cancel) {}

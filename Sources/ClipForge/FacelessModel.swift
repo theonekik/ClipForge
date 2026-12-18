@@ -46,13 +46,18 @@ final class Activity {
 
     /// Runs `work` as a job; the closure reports progress through the job.
     @discardableResult
-    func run(_ title: String, _ work: @escaping @MainActor (Job) async throws -> Void) -> Job {
+    func run(_ title: String, usage project: URL? = nil, _ work: @escaping @MainActor (Job) async throws -> Void) -> Job {
         let job = Job(title: title)
         jobs.insert(job, at: 0)
         if jobs.count > 30 { jobs.removeLast(jobs.count - 30) }
         job.task = Task { @MainActor in
             do {
-                try await work(job)
+                // AI calls made by this job count toward that video's usage.
+                if let project {
+                    try await UsageLog.$sink.withValue(UsageLog.Sink(project: project)) { try await work(job) }
+                } else {
+                    try await work(job)
+                }
                 job.state = .done; job.detail = job.result == nil ? "Done" : "Done · \(job.result!.lastPathComponent)"
             } catch is CancellationError {
                 job.state = .cancelled; job.detail = "Cancelled"
@@ -97,6 +102,11 @@ extension AppModel {
 
     /// Idea or script → a finished faceless project (voice, shots, designs), then opens it.
     func createFaceless(_ r: FacelessRequest) async {
+        let sink = UsageLog.Sink()
+        await UsageLog.$sink.withValue(sink) { await createFaceless(r, usage: sink) }
+    }
+
+    private func createFaceless(_ r: FacelessRequest, usage: UsageLog.Sink) async {
         guard let looks, let look = looks.look(r.look) ?? looks.defaultLook else { errorMessage = "No looks are installed."; return }
         busyStatus = "Starting"
         defer { busyStatus = nil }
@@ -123,6 +133,7 @@ extension AppModel {
             project.faceless = plan
             let pkg = ProjectPackage(url: Self.newProjectURL(title: title))
             _ = try ProjectPackage.create(at: pkg.url, project: project)
+            usage.attach(pkg.url)
             let settings = self.settings, templates = self.catalog
             _ = try await FacelessBuilder(settings: settings, templates: templates)
                 .build(&project, script: script, look: look, package: pkg) { s in await MainActor.run { self.busyStatus = s } }
@@ -145,7 +156,7 @@ extension AppModel {
         guard let package, let looks, let look = currentLook ?? looks.defaultLook else { return }
         saveNow()
         let text = script ?? facelessScript
-        activity.run("Rebuild \(project.title)") { [weak self] job in
+        activity.run("Rebuild \(project.title)", usage: package.url) { [weak self] job in
             guard let self else { return }
             var p = self.project
             let report = try await FacelessBuilder(settings: self.settings, templates: self.catalog)
@@ -163,7 +174,7 @@ extension AppModel {
         guard let look = currentLook, var plan = project.faceless else { return }
         let only = ids.map { ids in Set(plan.shots.indices.filter { ids.contains(plan.shots[$0].id) }) }
         let title = project.title, settings = self.settings, catalog = self.catalog
-        activity.run(only?.count == 1 ? "Redesign one shot" : "Redesign shots") { [weak self] job in
+        activity.run(only?.count == 1 ? "Redesign one shot" : "Redesign shots", usage: package?.url) { [weak self] job in
             let r = try await ShotDesigner(look: look, templates: catalog, settings: settings)
                 .design(&plan, title: title, only: only) { s in await MainActor.run { job.detail = s } }
             guard let self, var current = self.project.faceless else { return }
@@ -411,7 +422,7 @@ extension AppModel {
         if useIt {
             updatePendingLook(at: videoURL) { $0 = .init(styleID: style.id, styleName: style.name, lookID: id) }
         }
-        let job = activity.run("New look: \(style.name)") { [weak self] job in
+        let job = activity.run("New look: \(style.name)", usage: videoURL) { [weak self] job in
             do {
                 if !Studio.isSetUp {
                     try await Studio.setUp { s in await MainActor.run { job.detail = s } }

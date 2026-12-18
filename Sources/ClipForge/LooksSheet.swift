@@ -1,5 +1,6 @@
 import ClipForgeCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What a look picker hands back: a look that's ready, or a Studio style that
 /// Claude Code turns into a look first.
@@ -17,6 +18,10 @@ struct LookGallery: View {
     @State private var category = "All"
     @State private var styles: [Studio.Style] = Studio.styles()
     @State private var downloading = false
+    @State private var importing = false
+    @State private var importResult: String?
+    @State private var toRemove: LookChoice?
+    @State private var hiddenCount = StyleLibrary.hidden().count
 
     private let columns = [GridItem(.adaptive(minimum: 172, maximum: 230), spacing: 14)]
 
@@ -25,6 +30,18 @@ struct LookGallery: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search \(readyLooks.count + styles.count) looks and styles", text: $search).textFieldStyle(.plain)
+                Menu {
+                    Button("Import Style Skill…", systemImage: "square.and.arrow.down") { importing = true }
+                    if hiddenCount > 0 {
+                        Button("Show \(hiddenCount) Removed Style\(hiddenCount == 1 ? "" : "s") Again", systemImage: "eye") {
+                            try? StyleLibrary.restoreHidden(); reload()
+                        }
+                    }
+                } label: {
+                    Label("Import", systemImage: "plus").labelStyle(.titleAndIcon).font(.system(size: 12, weight: .medium))
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help("Add a style skill (a .zip or folder with a SKILL.md) to the gallery")
             }
             .padding(.horizontal, 12).frame(height: 34)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.1)))
@@ -53,6 +70,11 @@ struct LookGallery: View {
                                              poster: model.looks?.poster(look.id), selected: choice == .ready(look.id))
                                 }
                                 .buttonStyle(.plain).help(look.summary)
+                                .contextMenu {
+                                    if look.mode == .studio {
+                                        Button("Delete Look…", role: .destructive) { toRemove = .ready(look.id) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -73,6 +95,9 @@ struct LookGallery: View {
                                              selected: choice == .studio(s), symbol: Self.symbol(s))
                                 }
                                 .buttonStyle(.plain).help(s.summary)
+                                .contextMenu {
+                                    Button("Remove from Gallery…", role: .destructive) { toRemove = .studio(s) }
+                                }
                             }
                         }
                     }
@@ -80,7 +105,61 @@ struct LookGallery: View {
                 .padding(.horizontal, 16).padding(.bottom, 16)
             }
         }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.zip, .folder], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            var lines: [String] = []
+            for url in urls {
+                let ok = url.startAccessingSecurityScopedResource()
+                defer { if ok { url.stopAccessingSecurityScopedResource() } }
+                do { lines.append(try StyleLibrary.importStyles(from: url).description) }
+                catch { lines.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            reload(); category = "Imported"
+            importResult = lines.joined(separator: "\n")
+        }
+        .alert("Import Style", isPresented: Binding(get: { importResult != nil }, set: { if !$0 { importResult = nil } })) {
+            Button("OK") { importResult = nil }
+        } message: { Text(importResult ?? "") }
+        .confirmationDialog(removeTitle, isPresented: Binding(get: { toRemove != nil }, set: { if !$0 { toRemove = nil } })) {
+            Button(removeButton, role: .destructive) { remove() }
+        } message: {
+            Text(removeMessage)
+        }
     }
+
+    private var removeTitle: String {
+        switch toRemove {
+        case .ready(let id): "Delete the look “\(model.looks?.look(id)?.name ?? id)”?"
+        case .studio(let s): "Remove “\(s.name)” from the gallery?"
+        case nil: ""
+        }
+    }
+    private var removeButton: String { if case .ready = toRemove { "Move to Trash" } else { "Remove" } }
+    private var removeMessage: String {
+        switch toRemove {
+        case .ready: "Videos already made with it keep their exports. It goes to the Trash, so you can get it back."
+        case .studio(let s) where s.id.hasPrefix("imported/"): "The imported skill goes to the Trash. You can import it again any time."
+        case .studio: "It's hidden from the gallery. Bring it back with Import → Show Removed Styles Again."
+        case nil: ""
+        }
+    }
+
+    private func remove() {
+        switch toRemove {
+        case .ready(let id):
+            try? FileManager.default.trashItem(at: LookCatalog.userRoot.appendingPathComponent(id), resultingItemURL: nil)
+            if let root = LookCatalog.locateRoot() { model.looks = LookCatalog(root: root) }
+            if choice == .ready(id) { choice = nil }
+        case .studio(let s):
+            do { try StyleLibrary.remove(s) } catch { model.errorMessage = "Couldn't remove \(s.name): \(error.localizedDescription)" }
+            if choice == .studio(s) { choice = nil }
+        case nil: break
+        }
+        toRemove = nil
+        reload()
+    }
+
+    private func reload() { styles = Studio.styles(); hiddenCount = StyleLibrary.hidden().count }
 
     private var readyLooks: [Look] { model.looks?.looks ?? [] }
     private var categories: [String] { Array(Set(styles.map(\.category))).sorted() }

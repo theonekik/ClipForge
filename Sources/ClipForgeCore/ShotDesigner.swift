@@ -33,7 +33,7 @@ public struct ShotDesigner: Sendable {
         guard let profile, profile.isReady, let endpoint = profile.endpoint else {
             throw ExplainerGenerator.Failure.noModel("scene planning")
         }
-        let client = ModelClient(endpoint)
+        let client = ModelClient(endpoint, step: "Shot design")
         var report = Report(model: profile.name)
         let timings = plan.timings()
         let map = plan.chapterOfParagraph

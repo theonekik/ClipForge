@@ -25,6 +25,7 @@ struct ClipForgeApp: App {
             }
             CommandGroup(after: .appSettings) {
                 Button("Free Up Space…") { model.showCleanup = true }
+                Button("AI Usage for This Video…") { model.showUsage = true }.disabled(model.package == nil)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save") { model.saveNow() }.keyboardShortcut("s")

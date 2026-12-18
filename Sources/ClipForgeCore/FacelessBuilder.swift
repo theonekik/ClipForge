@@ -24,7 +24,7 @@ public struct ScriptWriter: Sendable {
         guard let profile, profile.isReady, let endpoint = profile.endpoint else {
             throw ExplainerGenerator.Failure.noModel("script writing")
         }
-        let client = ModelClient(endpoint)
+        let client = ModelClient(endpoint, step: "Script writing")
         let words = Int(r.minutes * Self.wordsPerMinute)
         let style = """
         You write narration for faceless YouTube videos\(r.lookName.isEmpty ? "" : " illustrated in the style \"\(r.lookName)\"").

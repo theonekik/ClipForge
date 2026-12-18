@@ -14,7 +14,7 @@ public enum NarrationError: Error, CustomStringConvertible {
 }
 
 /// Generates narration with the project's voice, falling back through the
-/// engines listed in Settings (by default Edge, then Gemini, then Apple).
+/// engines listed in Settings (by default Edge, then Gemini).
 public struct Narrator: Sendable {
     public let settings: AppSettings
     public init(settings: AppSettings) { self.settings = settings }
@@ -24,6 +24,9 @@ public struct Narrator: Sendable {
     public func narrate(_ text: String, voice: VoiceChoice, into package: ProjectPackage, fallback: Bool = false,
                         retryDelays: [Double] = [3, 10, 30]) async throws -> Narration {
         try package.ensureFolders()
+        // A project made with the retired Apple voice now speaks with Edge.
+        var voice = voice
+        if settings.engine(voice.engine) == nil, voice.engine == "apple" { voice = .standard }
         let attempts = fallback
             ? [voice] + settings.speechFallbacks.filter { $0 != voice.engine }.map { VoiceChoice(engine: $0) }
             : Array(repeating: voice, count: retryDelays.count + 1)

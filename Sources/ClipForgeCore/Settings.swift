@@ -6,7 +6,7 @@ import Foundation
 /// these wire formats can be added from Settings; keys are in the Keychain.
 public struct SpeechEngine: Codable, Hashable, Sendable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
-        /// macOS `say`: offline and free, always available.
+        /// macOS `say`. Retired: kept only so old settings still read; never offered.
         case apple
         /// Microsoft Edge's Read Aloud voices through the `edge-tts` tool: free, no key.
         case edge
@@ -17,6 +17,9 @@ public struct SpeechEngine: Codable, Hashable, Sendable, Identifiable {
         case openAISpeech
         /// Fish Audio, including your own cloned voices.
         case fishAudio
+
+        /// The engines that can be added (the Apple voice is no longer offered).
+        public static var allCases: [Kind] { [.edge, .gemini, .fishAudio, .openAISpeech] }
 
         public var label: String {
             switch self {
@@ -155,6 +158,11 @@ public struct AppSettings: Codable, Hashable, Sendable {
         // Presets added in later versions appear without disturbing edits.
         for e in AppSettings.defaults.speechEngines where s.engine(e.id) == nil { s.speechEngines.append(e) }
         for m in AppSettings.defaults.models where s.model(m.id) == nil { s.models.append(m) }
+        // The Apple voice is retired: Edge (free, online) takes its place.
+        let apple = Set(s.speechEngines.filter { $0.kind == .apple }.map(\.id))
+        s.speechEngines.removeAll { $0.kind == .apple }
+        s.speechFallbacks.removeAll { apple.contains($0) }
+        if s.speechFallbacks.isEmpty { s.speechFallbacks = ["edge"] }
         return s
     }
 
@@ -167,7 +175,6 @@ public struct AppSettings: Codable, Hashable, Sendable {
 
     public static let defaults = AppSettings(
         speechEngines: [
-            SpeechEngine(id: "apple", name: "Apple", kind: .apple),
             SpeechEngine(id: "edge", name: "Edge", kind: .edge, defaultVoice: "en-US-AndrewMultilingualNeural"),
             SpeechEngine(id: "gemini", name: "Gemini", kind: .gemini, model: "gemini-3.8-flash-tts",
                          defaultVoice: "Kore", keyEnv: "GEMINI_API_KEY"),
@@ -179,7 +186,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
             SpeechEngine(id: "voicestudio", name: "Voice Studio (local)", kind: .openAISpeech, enabled: false,
                          baseURL: "http://127.0.0.1:3900/v1", model: "tts-1"),
         ],
-        speechFallbacks: ["edge", "gemini", "apple"],
+        speechFallbacks: ["edge", "gemini"],
         models: [
             ModelProfile(id: "local-qwen-vl", name: "Qwen2.5-VL 7B (llama.cpp, local)",
                          baseURL: "http://127.0.0.1:8080/v1", model: "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF",

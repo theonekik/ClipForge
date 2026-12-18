@@ -111,7 +111,7 @@ public struct VoiceChoice: Codable, Hashable, Sendable {
 
     public init(engine: String, voice: String? = nil) { self.engine = engine; self.voice = voice }
 
-    public static let appleDefault = VoiceChoice(engine: "apple")
+    public static let standard = VoiceChoice(engine: "edge")
 
     public var label: String { voice.map { "\(engine) · \($0)" } ?? engine }
 
@@ -442,7 +442,7 @@ public struct Project: Codable, Hashable, Sendable {
 
     public init(title: String, kind: ProjectKind = .explainer, skill: String? = nil,
                 aspect: AspectPreset = .landscape16x9, fps: Int = 30,
-                style: ProjectStyle = .init(), voice: VoiceChoice = .appleDefault, scenes: [VideoScene] = [],
+                style: ProjectStyle = .init(), voice: VoiceChoice = .standard, scenes: [VideoScene] = [],
                 footage: Footage? = nil, captions: CaptionSettings = .init(), beats: [Beat] = []) {
         self.title = title; self.kind = kind; self.skill = skill; self.aspect = aspect; self.fps = fps
         self.style = style; self.voice = voice; self.scenes = scenes

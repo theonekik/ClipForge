@@ -51,6 +51,7 @@ final class AppModel {
     /// Asks before exporting while the video's chosen look is still being built.
     var confirmExportBeforeLook = false
     var showCleanup = false
+    var showUsage = false
     var showLooks = false
 
     private var saveTask: Task<Void, Never>?
@@ -91,6 +92,17 @@ final class AppModel {
             let pkg = ProjectPackage(url: url)
             adopt(pkg, try pkg.load())
         } catch { errorMessage = "Couldn't open \(url.lastPathComponent): \(error.localizedDescription)" }
+    }
+
+    /// Moves a video's package to the Trash (it can be put back from Finder).
+    func trash(_ url: URL) {
+        if package?.url.standardizedFileURL == url.standardizedFileURL { closeProject() }
+        studioJobs[url]?.cancel()
+        do { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+        catch { errorMessage = "Couldn't move it to the Trash: \(error.localizedDescription)" }
+        if UserDefaults.standard.string(forKey: Self.lastProjectKey) == url.path {
+            UserDefaults.standard.removeObject(forKey: Self.lastProjectKey)
+        }
     }
 
     /// Saves and goes back to the start screen.

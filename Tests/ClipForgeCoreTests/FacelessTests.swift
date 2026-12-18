@@ -15,7 +15,7 @@ func fakeTrack(_ paragraphs: [String]) -> VoiceTrack {
         t += 1
     }
     return VoiceTrack(file: "t.m4a", duration: t, script: paragraphs.joined(separator: "\n\n"),
-                      voice: VoiceChoice(engine: "apple"), words: words, paragraphStarts: starts, fallbacks: [])
+                      voice: VoiceChoice(engine: "edge"), words: words, paragraphStarts: starts, fallbacks: [])
 }
 
 let sample = [
@@ -130,4 +130,21 @@ let sample = [
     #expect(ScriptWriter.clean(#"{", ": "Eighty-five million jobs."}"#) == "Eighty-five million jobs.")
     #expect(ScriptWriter.clean(#"{": ": "}AI can process data."#) == "AI can process data.")
     #expect(ScriptWriter.clean("Plain \"quoted\" words.") == "Plain \"quoted\" words.")
+}
+
+@Test func usageTotalsByStep() {
+    let e: [UsageLog.Entry] = [
+        .init(step: "Script writing", model: "m", inputTokens: 100, outputTokens: 50, seconds: 2, ok: true),
+        .init(step: "Shot design", model: "m", inputTokens: 300, outputTokens: 200, seconds: 5, ok: true),
+        .init(step: "Script writing", model: "m", seconds: 1, ok: false),
+    ]
+    let t = UsageLog.totals(e)
+    #expect(t.map(\.step) == ["Script writing", "Shot design"])
+    #expect(t[0].calls == 2 && t[0].failed == 1 && t[0].tokens == 150)
+    #expect(UsageLog.describe(e).contains("Total: 3 calls, 650 tokens"))
+}
+
+@Test func styleSlugs() {
+    #expect(StyleLibrary.slugify("Roblox Story Shorts!") == "roblox-story-shorts")
+    #expect(StyleLibrary.slugify("teal_orange  grade") == "teal-orange-grade")
 }

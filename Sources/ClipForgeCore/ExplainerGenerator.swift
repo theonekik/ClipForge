@@ -52,12 +52,12 @@ public struct ExplainerGenerator: Sendable {
         } else {
             guard let writer, writer.isReady, let endpoint = writer.endpoint else { throw Failure.noModel("script writing") }
             await status("Writing the script with \(writer.name)")
-            (title, beats) = try await writeBeats(request, client: ModelClient(endpoint))
+            (title, beats) = try await writeBeats(request, client: ModelClient(endpoint, step: "Script writing"))
         }
 
         // 2. Templates and fields per beat.
         await status("Planning scenes with \(planner.name)")
-        let scenes = try await planScenes(request, beats: beats, client: ModelClient(planEndpoint))
+        let scenes = try await planScenes(request, beats: beats, client: ModelClient(planEndpoint, step: "Scene planning"))
 
         var project = Project(title: title, kind: .explainer, skill: request.skill.id, aspect: request.aspect,
                               style: request.skill.style ?? .init(), voice: request.voice, scenes: scenes)

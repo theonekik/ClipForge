@@ -6,6 +6,7 @@ import SwiftUI
 struct HomeView: View {
     @Bindable var model: AppModel
     @State private var items: [LibraryView.Item] = []
+    @State private var toTrash: LibraryView.Item?
 
     private var lastURL: URL? {
         UserDefaults.standard.string(forKey: AppModel.lastProjectKey).map { URL(fileURLWithPath: $0) }
@@ -49,6 +50,11 @@ struct HomeView: View {
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut(.defaultAction)
+                        .contextMenu {
+                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([last.url]) }
+                            Divider()
+                            Button("Move to Trash…", role: .destructive) { toTrash = last }
+                        }
                     }
                 }
 
@@ -65,7 +71,10 @@ struct HomeView: View {
                                 .contextMenu {
                                     Button("Open") { model.open(item.url) }
                                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                                    Divider()
+                                    Button("Move to Trash…", role: .destructive) { toTrash = item }
                                 }
+                                .overlay(alignment: .topTrailing) { TrashButton { toTrash = item } }
                         }
                     }
                 } else {
@@ -76,6 +85,16 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task { items = LibraryView.load(model) }
+        .confirmationDialog("Move “\(toTrash?.title ?? "")” to the Trash?", isPresented: Binding(
+            get: { toTrash != nil }, set: { if !$0 { toTrash = nil } })) {
+            Button("Move to Trash", role: .destructive) {
+                if let item = toTrash { model.trash(item.url) }
+                toTrash = nil
+                items = LibraryView.load(model)
+            }
+        } message: {
+            Text("Its script, voice, pictures and exports go with it. You can put it back from the Trash in Finder.")
+        }
         .onChange(of: model.showNewVideo) { items = LibraryView.load(model) }
     }
 
@@ -137,5 +156,24 @@ struct ProjectPicture: View {
         let d = (try? await asset.load(.duration).seconds) ?? 0
         guard let cg = try? await gen.image(at: CMTime(seconds: min(8, d * 0.2), preferredTimescale: 600)).image else { return nil }
         return NSImage(cgImage: cg, size: .zero)
+    }
+}
+
+/// A small trash button that shows on a card while the pointer is over it.
+struct TrashButton: View {
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "trash").font(.callout.weight(.semibold))
+                .padding(7).background(.regularMaterial, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Move to Trash")
+        .padding(8)
+        .opacity(hover ? 1 : 0)
+        .onHover { hover = $0 }
+        .frame(width: 60, height: 60, alignment: .topTrailing)
+        .contentShape(Rectangle())
     }
 }

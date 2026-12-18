@@ -88,7 +88,9 @@ public enum Studio {
                                  source: repo, guide: guide, folder: dir, poster: nil))
             }
         }
-        return out.sorted { ($0.category, $0.name) < ($1.category, $1.name) }
+        out += StyleLibrary.importedStyles()
+        let hidden = StyleLibrary.hidden()
+        return out.filter { !hidden.contains($0.id) }.sorted { ($0.category, $0.name) < ($1.category, $1.name) }
     }
 
     /// A free look id for a style ("studio-art-deco", "studio-art-deco-2", …).
@@ -202,6 +204,7 @@ public enum Studio {
                 if let s = streamStatus(line) { await status(s) }
             }
             try? out.text.write(to: dir.appendingPathComponent("studio-log-\(attempt).jsonl"), atomically: true, encoding: .utf8)
+            recordUsage(out.text, step: "Studio look build")
             if let e = claudeError(out.text) { throw StudioError.failed(e) }
             if out.status != 0 { throw StudioError.failed("Claude Code stopped (exit \(out.status)). Log: \(dir.path)") }
             await status("Checking the look in both shapes")
@@ -238,6 +241,7 @@ public enum Studio {
                     "--add-dir", sources.path]
         if let model { args += ["--model", model] }
         let out = try await run(claude, args, cwd: dir) { line in if let s = streamStatus(line) { await status(s) } }
+        recordUsage(out.text, step: "Studio look polish")
         if let e = claudeError(out.text) { throw StudioError.failed(e) }
         let n = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix("studio-log-") }.count + 1
         try? out.text.write(to: dir.appendingPathComponent("studio-log-\(n).jsonl"), atomically: true, encoding: .utf8)
@@ -345,6 +349,22 @@ public enum Studio {
 
     /// A short line for the Activity panel from one stream-json event.
     /// Claude Code's own failure (a usage limit, a sign-in problem) from its final result line.
+    /// Records a Claude Code run's tokens, time and list-price cost from its result line.
+    static func recordUsage(_ text: String, step: String) {
+        for line in text.split(separator: "\n").reversed() {
+            guard let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  j["type"] as? String == "result" else { continue }
+            let u = j["usage"] as? [String: Any] ?? [:]
+            let input = (u["input_tokens"] as? Int ?? 0) + (u["cache_read_input_tokens"] as? Int ?? 0)
+                + (u["cache_creation_input_tokens"] as? Int ?? 0)
+            UsageLog.record(.init(step: step, model: "Claude Code", inputTokens: input,
+                                  outputTokens: u["output_tokens"] as? Int ?? 0,
+                                  seconds: (j["duration_ms"] as? Double ?? 0) / 1000,
+                                  ok: j["is_error"] as? Bool != true, costUSD: j["total_cost_usd"] as? Double))
+            return
+        }
+    }
+
     static func claudeError(_ text: String) -> String? {
         for line in text.split(separator: "\n").reversed() {
             guard let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],

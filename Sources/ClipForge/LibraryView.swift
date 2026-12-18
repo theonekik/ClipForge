@@ -39,6 +39,8 @@ struct LibraryView: View {
             if let id = ids.first {
                 Button("Open") { open(id) }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([id]) }
+                Divider()
+                Button("Move to Trash", role: .destructive) { model.trash(id); reload() }
             }
         } primaryAction: { ids in if let id = ids.first { open(id) } }
         .searchable(text: $query, prompt: "Find a video")

@@ -121,6 +121,14 @@ if args.first == "cleanup" {
     }
     exit(0)
 }
+if args.first == "import-style" {
+    // import-style <zip or folder> …: adds the style skills in them to Studio.
+    for path in args.dropFirst() {
+        do { print(try StyleLibrary.importStyles(from: URL(fileURLWithPath: path)).description) }
+        catch { print("\(path): \(error)") }
+    }
+    exit(0)
+}
 if args.first == "studio-setup" {
     Spike.run { try await Studio.setUp { print($0) }; print("ready: \(Studio.styles().count) styles") }
     exit(0)
@@ -133,7 +141,12 @@ let command = args[0]
 let package = ProjectPackage(url: URL(fileURLWithPath: args[1]))
 let aspect = option("--aspect").flatMap { a in AspectPreset.allCases.first { $0.shortLabel == a } }
 
-Spike.run {
+if command == "usage" {
+    // usage <project>: the AI calls made for this video, by step.
+    print(UsageLog.describe(UsageLog.entries(project: package.url)))
+    exit(0)
+}
+Spike.run { try await UsageLog.$sink.withValue(UsageLog.Sink(project: package.url)) {
     guard let root = TemplateCatalog.locateRoot() else { throw CocoaError(.fileNoSuchFile) }
     let catalog = try TemplateCatalog(root: root)
     let skills = SkillCatalog(root: SkillCatalog.locateRoot() ?? root)
@@ -326,6 +339,15 @@ Spike.run {
         print(String(format: "exported %@ in %.1f s, peak app memory %.0f MB", url.path,
                      Date().timeIntervalSince(t0), MemoryProbe.footprintMB()))
 
+    case "write":
+        // write <project> "<idea>" [--minutes 9]: writes a script into <project>/script.txt (AI calls counted for it).
+        let minutes = option("--minutes").flatMap(Double.init) ?? 9
+        try FileManager.default.createDirectory(at: package.url, withIntermediateDirectories: true)
+        let t0 = Date()
+        let r = try await ScriptWriter(settings: settings).write(.init(idea: args[2], minutes: minutes)) { print("  \($0)") }
+        try ("# " + r.title + "\n\n" + r.script).write(to: package.url.appendingPathComponent("script.txt"), atomically: true, encoding: .utf8)
+        print(String(format: "%@: %d words in %.0f s", r.title, r.script.split(separator: " ").count, Date().timeIntervalSince(t0)))
+
     case "design":
         var project = try package.load()
         guard var plan = project.faceless, let looksRoot = LookCatalog.locateRoot(),
@@ -449,4 +471,4 @@ Spike.run {
     default:
         print("unknown command \(command)")
     }
-}
+} }

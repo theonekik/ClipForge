@@ -68,7 +68,9 @@ public struct ModelClient: Sendable {
     /// Ask OpenAI-compatible servers for JSON mode. Some providers reject it
     /// with images; callers can turn it off and rely on extractJSONObject.
     public var jsonMode = true
-    public init(_ endpoint: ModelEndpoint) { self.endpoint = endpoint }
+    /// What the call is for, in the video's AI usage breakdown.
+    public var step = "Other"
+    public init(_ endpoint: ModelEndpoint, step: String = "Other") { self.endpoint = endpoint; self.step = step }
 
     /// A model a provider offers, and whether it takes images.
     public struct Offered: Sendable, Hashable {
@@ -184,6 +186,20 @@ public struct ModelClient: Sendable {
 
     public func complete(system: String, messages: [ChatMessage], maxTokens: Int = 1500,
                          json: Bool = true) async throws -> String {
+        let t0 = Date()
+        do {
+            let (text, usage) = try await call(system: system, messages: messages, maxTokens: maxTokens, json: json)
+            UsageLog.record(.init(step: step, model: endpoint.model, inputTokens: usage.0, outputTokens: usage.1,
+                                  seconds: Date().timeIntervalSince(t0), ok: true))
+            return text
+        } catch {
+            UsageLog.record(.init(step: step, model: endpoint.model, seconds: Date().timeIntervalSince(t0), ok: false))
+            throw error
+        }
+    }
+
+    private func call(system: String, messages: [ChatMessage], maxTokens: Int,
+                      json: Bool) async throws -> (String, (Int, Int)) {
         var request: URLRequest
         var body: [String: Any]
         let msgs = messages.map { $0.wire(endpoint.kind) }
@@ -214,12 +230,15 @@ public struct ModelClient: Sendable {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw ModelError.http(status, text) }
         let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let u = obj?["usage"] as? [String: Any]
+        let usage = ((u?["input_tokens"] ?? u?["prompt_tokens"]) as? Int ?? 0,
+                     (u?["output_tokens"] ?? u?["completion_tokens"]) as? Int ?? 0)
         switch endpoint.kind {
         case .anthropic:
             let blocks = obj?["content"] as? [[String: Any]] ?? []
             let out = blocks.compactMap { $0["text"] as? String }.joined()
             guard !out.isEmpty else { throw ModelError.shape(text) }
-            return out
+            return (out, usage)
         case .openAICompatible:
             guard let choices = obj?["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any] else { throw ModelError.shape(text) }
@@ -230,7 +249,7 @@ public struct ModelClient: Sendable {
                 }
                 throw ModelError.shape(text)
             }
-            return out
+            return (out, usage)
         }
     }
 }

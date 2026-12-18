@@ -57,9 +57,14 @@ struct NewVideoView: View {
                     }
                 }
                 .padding(.bottom, 8)
-                Text("Template explainers").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 16, alignment: .top)], spacing: 16) {
-                    ForEach(model.skills.skills.filter { $0.id != "talking-head" }) { skill in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Quick explainers").font(.headline)
+                    Text("30 to 90 seconds from ready-made motion templates. Made in about a minute, no voice script needed.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 14, alignment: .top)], spacing: 14) {
+                    ForEach(model.skills.skills.filter { $0.id != "talking-head" && $0.isReady }) { skill in
                         SkillCard(skill: skill, thumbnail: model.skillThumbnails.images[skill.id]) { chosen = skill }
                     }
                 }
@@ -70,6 +75,8 @@ struct NewVideoView: View {
     }
 }
 
+/// A quick-explainer template: its real first frame, full bleed, with the
+/// name over it and one line on what it's for.
 struct SkillCard: View {
     let skill: Skill
     let thumbnail: NSImage?
@@ -78,50 +85,47 @@ struct SkillCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                preview
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
-                VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .bottomLeading) {
+                    preview
+                    LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
                     HStack(spacing: 6) {
-                        Text(skill.name).font(.headline)
-                        Spacer(minLength: 4)
-                        if !skill.isReady {
-                            Text("Coming soon").font(.caption).foregroundStyle(.secondary)
-                        }
+                        Image(systemName: skill.icon).font(.system(size: 11, weight: .semibold))
+                        Text(skill.name).font(.system(size: 13, weight: .semibold))
                     }
-                    Text(skill.summary).font(.callout).foregroundStyle(.secondary)
-                        .lineLimit(4).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(.white).padding(10)
                 }
-                .padding(12)
-                Spacer(minLength: 0)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(hovering ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: hovering ? 2 : 1))
+                .scaleEffect(hovering ? 1.015 : 1)
+                .shadow(color: .black.opacity(hovering ? 0.18 : 0.06), radius: hovering ? 10 : 4, y: 3)
+                Text(Self.oneLine(skill.summary)).font(.system(size: 11)).foregroundStyle(.secondary)
+                    .lineLimit(2).multilineTextAlignment(.leading)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(.background.secondary))
-            .overlay(RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(hovering && skill.isReady ? Color.accentColor : Color.primary.opacity(0.08),
-                              lineWidth: hovering && skill.isReady ? 2 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 12))
-            .opacity(skill.isReady ? 1 : 0.5)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!skill.isReady)
-        .onHover { hovering = $0 }
-        .accessibilityLabel(skill.isReady ? skill.name : "\(skill.name), coming soon")
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
+        .help(skill.summary)
+        .accessibilityLabel(skill.name)
         .accessibilityHint(skill.summary)
     }
 
-    /// The skill's real look when it has a template; otherwise its symbol.
+    /// The first sentence of a summary.
+    static func oneLine(_ s: String) -> String {
+        guard let end = s.firstIndex(where: { ".!?".contains($0) }) else { return s }
+        return String(s[...end])
+    }
+
     @ViewBuilder private var preview: some View {
         if let thumbnail {
-            Image(nsImage: thumbnail).resizable().interpolation(.high)
+            Image(nsImage: thumbnail).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
         } else {
             ZStack {
-                Rectangle().fill(skill.mode == .talkingHead ? AnyShapeStyle(Color.accentColor.gradient)
-                                                            : AnyShapeStyle(.quaternary))
-                Image(systemName: skill.icon).font(.system(size: 34, weight: .medium))
-                    .foregroundStyle(skill.mode == .talkingHead ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                Rectangle().fill(Color.accentColor.gradient.opacity(0.35))
+                Image(systemName: skill.icon).font(.system(size: 30, weight: .medium)).foregroundStyle(.secondary)
             }
         }
     }
