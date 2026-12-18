@@ -214,7 +214,7 @@ struct ChannelSettings: View {
                 }
             }
             Section("Length and shapes") {
-                Stepper(value: bind(\.minutes), in: 1...20, step: 1) { Text("Long videos: about \(Int(model.channel.minutes)) minutes") }
+                Stepper(value: bind(\.minutes), in: 1...20, step: 1) { Text("New videos: about \(Int(model.channel.minutes)) minute\(model.channel.minutes == 1 ? "" : "s")") }
                 Toggle("16:9 for YouTube", isOn: shape(.landscape16x9))
                 Toggle("9:16 for Shorts and Reels", isOn: shape(.portrait9x16))
             }

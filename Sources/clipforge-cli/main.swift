@@ -156,7 +156,7 @@ if args.first == "shootout", args.count >= 2 {
         let who = await s.contenders()
         print("contenders: " + who.map(\.name).joined(separator: ", "))
         let t0 = Date()
-        let pitches = try await s.run(.init(idea: args[1], minutes: option("--minutes").flatMap(Double.init) ?? 9), profiles: who) { print("  \($0)") }
+        let pitches = try await s.run(.init(idea: args[1], minutes: option("--minutes").flatMap(Double.init) ?? 1), profiles: who) { print("  \($0)") }
         for p in pitches {
             print(String(format: "\n%.1f  %@  [%@]  hook %.0f · retention %.0f · clarity %.0f · accuracy %.0f", p.score.total, p.title, p.modelName,
                          p.score.hook, p.score.retention, p.score.clarity, p.score.accuracy))
@@ -166,7 +166,7 @@ if args.first == "shootout", args.count >= 2 {
         print(String(format: "\n%.0f s", Date().timeIntervalSince(t0)))
         // --write: write the full script from the winner, as the app does after Continue.
         if args.contains("--write"), let top = pitches.first {
-            let minutes = option("--minutes").flatMap(Double.init) ?? 9
+            let minutes = option("--minutes").flatMap(Double.init) ?? 1
             let t1 = Date()
             let ordered = pitches.compactMap { p in who.first { ScriptShootout.key($0) == p.profileID } }
             let made = try await ScriptWriter.write(.init(idea: args[1], minutes: minutes, wordsPerMinute: 152),
@@ -424,7 +424,7 @@ Spike.run { try await UsageLog.$sink.withValue(UsageLog.Sink(project: package.ur
 
     case "write":
         // write <project> "<idea>" [--minutes 9]: writes a script into <project>/script.txt (AI calls counted for it).
-        let minutes = option("--minutes").flatMap(Double.init) ?? 9
+        let minutes = option("--minutes").flatMap(Double.init) ?? 1
         try FileManager.default.createDirectory(at: package.url, withIntermediateDirectories: true)
         let t0 = Date()
         let r = try await ScriptWriter.write(.init(idea: args[2], minutes: minutes, wordsPerMinute: 152),

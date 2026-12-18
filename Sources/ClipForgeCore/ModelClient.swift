@@ -70,7 +70,11 @@ public struct ModelClient: Sendable {
     public var jsonMode = true
     /// What the call is for, in the video's AI usage breakdown.
     public var step = "Other"
-    public init(_ endpoint: ModelEndpoint, step: String = "Other") { self.endpoint = endpoint; self.step = step }
+    /// How long to wait for a reply (a whole Studio look takes far longer than a script).
+    public var timeout: Double = 180
+    public init(_ endpoint: ModelEndpoint, step: String = "Other", timeout: Double = 180) {
+        self.endpoint = endpoint; self.step = step; self.timeout = timeout
+    }
 
     /// A model a provider offers, and whether it takes images.
     public struct Offered: Sendable, Hashable {
@@ -235,7 +239,7 @@ public struct ModelClient: Sendable {
         case .agent: fatalError("handled above")
         }
         request.httpMethod = "POST"
-        request.timeoutInterval = 180
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 

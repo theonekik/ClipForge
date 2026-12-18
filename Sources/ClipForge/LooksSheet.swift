@@ -96,7 +96,7 @@ struct LookGallery: View {
                         }
                     }
                     if category != "Ready" {
-                        SectionHeader(title: "Studio styles", detail: "Claude Code builds the look once on your Mac (20–60 min), then it's ready for every video")
+                        SectionHeader(title: "Studio styles", detail: "\(StudioBuilder.firstName) builds the look once on your Mac (20–60 min), then it's ready for every video")
                             .padding(.top, 10)
                         if styles.isEmpty {
                             HStack {
@@ -245,8 +245,8 @@ struct LooksSheet: View {
             LookGallery(model: model, choice: $choice)
             Divider()
             HStack {
-                if case .studio = choice, Studio.claudePath == nil {
-                    Text("Studio needs Claude Code on this Mac.").font(.system(size: 11)).foregroundStyle(.secondary)
+                if case .studio = choice, !StudioBuilder.available {
+                    Text("Building a style needs Claude Code, Antigravity, Codex or a model in Settings.").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -270,7 +270,7 @@ struct LooksSheet: View {
     private var canApply: Bool {
         switch choice {
         case .ready(let id): id != model.project.faceless?.look
-        case .studio: Studio.claudePath != nil && model.project.faceless?.voiceTrack != nil
+        case .studio: StudioBuilder.available && model.project.faceless?.voiceTrack != nil
         case nil: false
         }
     }
@@ -321,7 +321,7 @@ struct LookField: View {
 
     private var summary: String {
         switch choice {
-        case .studio(let s): "Claude Code builds \(s.name) on your Mac first (20–60 min). The video uses it as soon as it's ready."
+        case .studio(let s): "\(StudioBuilder.firstName) builds \(s.name) on your Mac first (20–60 min). The video uses it as soon as it's ready."
         case .ready(let id): model.looks?.look(id)?.summary ?? ""
         case nil: ""
         }

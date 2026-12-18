@@ -80,7 +80,7 @@ struct FacelessRequest {
     var idea = ""
     var script = ""
     var title = ""
-    var minutes = 9.0
+    var minutes = 1.0
     var look = LookCatalog.defaultLookID
     var formats: [AspectPreset] = [.landscape16x9, .portrait9x16]
     var captions = CaptionSettings.Style.pop

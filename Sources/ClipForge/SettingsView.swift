@@ -168,6 +168,7 @@ struct EngineEditor: View {
 
 struct ModelsSettings: View {
     @Bindable var model: AppModel
+    @State private var builderModels: [String] = []
 
     var body: some View {
         Form {
@@ -180,10 +181,30 @@ struct ModelsSettings: View {
                         }
                     }
                 }
+                Picker("Builds new styles", selection: Binding(get: { model.settings.studioBuilder ?? "" },
+                                                               set: { model.settings.studioBuilder = $0.isEmpty ? nil : $0
+                                                                      model.settings.studioBuilderModel = nil }))
+                {
+                    Text("Automatic (Claude Code first)").tag("")
+                    ForEach(model.settings.models.filter { $0.enabled && !$0.baseURL.contains("127.0.0.1") && !$0.baseURL.contains("localhost") }) { p in
+                        Text(p.isReady ? p.name : "\(p.name) (not ready)").tag(p.id)
+                    }
+                }
+                if let builder = model.settings.studioBuilder.flatMap({ model.settings.model($0) }) {
+                    Picker("Style builder model", selection: Binding(get: { model.settings.studioBuilderModel ?? "" },
+                                                                    set: { model.settings.studioBuilderModel = $0.isEmpty ? nil : $0 })) {
+                        Text(builder.agent.map { "\($0.label)'s default" } ?? "Same as above (\(builder.model))").tag("")
+                        ForEach(builderModels, id: \.self) { Text(builder.agent != nil ? AgentCLI.displayName($0) : $0).tag($0) }
+                    }
+                    .task(id: builder.id) {
+                        if let agent = builder.agent { builderModels = await agent.models().map(\.id) }
+                        else if let e = builder.endpoint { builderModels = (try? await ModelClient(e).availableModels().map(\.id)) ?? [] }
+                    }
+                }
             } header: {
                 Text("Which model does what")
             } footer: {
-                Text("Each task can use a different model, local or cloud. Vision review needs a model that accepts images.")
+                Text("Each task can use a different model, local or cloud. Vision review needs a model that accepts images. Building a new style works best with Claude Code; if the chosen builder can't run, the next available one takes over.")
                     .foregroundStyle(.secondary)
             }
 

@@ -140,11 +140,12 @@ public enum Studio {
     // MARK: Making a look
 
     public enum StudioError: Error, CustomStringConvertible {
-        case setup(String), noClaude, failed(String)
+        case setup(String), noClaude, noBuilder, failed(String)
         public var description: String {
             switch self {
             case .setup(let s): "Couldn't download the skill libraries: \(s)"
             case .noClaude: "Claude Code isn't installed on this Mac (the `claude` command)."
+            case .noBuilder: "Nothing can build a new style: sign in to Claude Code, Antigravity or Codex, or add a model in Settings → Models."
             case .failed(let s): "Studio couldn't finish the look: \(s)"
             }
         }
@@ -179,9 +180,10 @@ public enum Studio {
     }
 
     public static func makeLook(style: Style, id: String, builtInLooks: URL, sample: [String: JSONValue],
-                                model: String? = nil,
+                                model: String? = nil, settings: AppSettings = .load(),
                                 status: @escaping @Sendable (String) async -> Void = { _ in }) async throws -> Result {
-        guard let claude = claudePath else { throw StudioError.noClaude }
+        let builders = StudioBuilder.ordered(settings: settings, claudeModel: model)
+        guard !builders.isEmpty else { throw StudioError.noBuilder }
         let dir = LookCatalog.userRoot.appendingPathComponent(id)
         let fm = FileManager.default
         try fm.createDirectory(at: dir.appendingPathComponent("reference"), withIntermediateDirectories: true)
@@ -203,65 +205,54 @@ public enum Studio {
         }
         try brief(style: style, id: id).write(to: dir.appendingPathComponent("BRIEF.md"), atomically: true, encoding: .utf8)
 
-        var problems: [String] = []
-        for attempt in 1...2 {
-            await status(attempt == 1 ? "Claude Code is building the look" : "Claude Code is fixing: \(problems.prefix(2).joined(separator: "; "))")
-            let prompt = attempt == 1
-                ? "Read BRIEF.md in this folder and build the look it describes. Work until index.html and look.json are complete and follow the contract. Finish with a one-paragraph summary."
-                : "The look you built in this folder fails ClipForge's check:\n- " + problems.joined(separator: "\n- ")
-                  + "\nFix it (BRIEF.md has the contract). Check stills are in check/. Finish with a one-paragraph summary."
-            var args = ["-p", prompt, "--output-format", "stream-json", "--verbose",
-                        "--permission-mode", "acceptEdits",
-                        "--allowedTools", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "LS",
-                        "Bash(ls:*)", "Bash(cp:*)", "Bash(mkdir:*)", "Bash(node:*)", "Bash(cat:*)", "Bash(head:*)",
-                        "--add-dir", style.folder.path, "--add-dir", sources.path]
-            if let model { args += ["--model", model] }
-            let out = try await run(claude, args, cwd: dir) { line in
-                if let s = streamStatus(line) { await status(s) }
-            }
-            try? out.text.write(to: dir.appendingPathComponent("studio-log-\(attempt).jsonl"), atomically: true, encoding: .utf8)
-            recordUsage(out.text, step: "Studio look build")
-            if let e = claudeError(out.text) { throw StudioError.failed(e) }
-            if out.status != 0 { throw StudioError.failed("Claude Code stopped (exit \(out.status)). Log: \(dir.path)") }
-            await status("Checking the look in both shapes")
-            let check = try await Self.check(folder: dir, id: id)
-            problems = check.problems
-            if problems.isEmpty {
-                // The look's card picture in the app.
-                if let still = check.stills.first(where: { $0.lastPathComponent == "16x9-1.png" }) ?? check.stills.first {
-                    let poster = dir.appendingPathComponent("poster.png")
-                    try? fm.removeItem(at: poster); try? fm.copyItem(at: still, to: poster)
+        var failures: [String] = []
+        for builder in builders {
+            var problems: [String] = []
+            do {
+                for attempt in 1...2 {
+                    await status(attempt == 1 ? "\(builder) is building the look" : "\(builder) is fixing: \(problems.prefix(2).joined(separator: "; "))")
+                    try await round(builder, attempt == 1 ? .build : .fix(problems), dir: dir,
+                                    addDirs: [style.folder, sources], step: "Studio look build", status: status)
+                    await status("Checking the look in both shapes")
+                    let check = try await Self.check(folder: dir, id: id)
+                    problems = check.problems
+                    if problems.isEmpty {
+                        try? fm.removeItem(at: dir.appendingPathComponent("style"))
+                        // The look's card picture in the app.
+                        if let still = check.stills.first(where: { $0.lastPathComponent == "16x9-1.png" }) ?? check.stills.first {
+                            let poster = dir.appendingPathComponent("poster.png")
+                            try? fm.removeItem(at: poster); try? fm.copyItem(at: still, to: poster)
+                        }
+                        return Result(lookID: id, folder: dir, stills: check.stills, problems: [])
+                    }
                 }
-                return Result(lookID: id, folder: dir, stills: check.stills, problems: [])
+                return Result(lookID: id, folder: dir, stills: [], problems: problems)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Out of plan, signed out or failing: the next builder takes over.
+                failures.append("\(builder): \(error)")
+                await status("\(builder) couldn't build it, trying the next one")
             }
         }
-        return Result(lookID: id, folder: dir, stills: [], problems: problems)
+        throw StudioError.failed(failures.joined(separator: "\n"))
     }
 
     /// Asks Claude Code to improve a look it made, from notes (what a person saw
     /// in a real video) plus whatever the check finds, then checks it again.
-    public static func improve(id: String, notes: [String], model: String? = nil,
+    public static func improve(id: String, notes: [String], model: String? = nil, settings: AppSettings = .load(),
                                status: @escaping @Sendable (String) async -> Void = { _ in }) async throws -> Result {
-        guard let claude = claudePath else { throw StudioError.noClaude }
         let dir = LookCatalog.userRoot.appendingPathComponent(id)
         let before = try await check(folder: dir, id: id).problems
         let all = notes + before
-        await status("Claude Code is improving the look")
-        let prompt = "This folder holds a ClipForge look you built (BRIEF.md has the contract and the quality bar). "
-            + "Here is what to improve, from watching a real video made with it and from ClipForge's check:\n- "
-            + all.joined(separator: "\n- ")
-            + "\nKeep what works; change what these points name. Finish with a one-paragraph summary of what you changed."
-        var args = ["-p", prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
-                    "--allowedTools", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "LS",
-                    "Bash(ls:*)", "Bash(cp:*)", "Bash(mkdir:*)", "Bash(node:*)", "Bash(cat:*)", "Bash(head:*)",
-                    "--add-dir", sources.path]
-        if let model { args += ["--model", model] }
-        let out = try await run(claude, args, cwd: dir) { line in if let s = streamStatus(line) { await status(s) } }
-        recordUsage(out.text, step: "Studio look polish")
-        if let e = claudeError(out.text) { throw StudioError.failed(e) }
-        let n = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix("studio-log-") }.count + 1
-        try? out.text.write(to: dir.appendingPathComponent("studio-log-\(n).jsonl"), atomically: true, encoding: .utf8)
-        if out.status != 0 { throw StudioError.failed("Claude Code stopped (exit \(out.status)). Log: \(dir.path)") }
+        var failures: [String] = [], done = false
+        for builder in StudioBuilder.ordered(settings: settings, claudeModel: model) {
+            await status("\(builder) is improving the look")
+            do { try await round(builder, .improve(all), dir: dir, addDirs: [sources], step: "Studio look polish", status: status); done = true; break }
+            catch is CancellationError { throw CancellationError() }
+            catch { failures.append("\(builder): \(error)") }
+        }
+        if !done { throw failures.isEmpty ? StudioError.noBuilder : StudioError.failed(failures.joined(separator: "\n")) }
         await status("Checking the look in both shapes")
         let c = try await check(folder: dir, id: id)
         if let still = c.stills.first(where: { $0.lastPathComponent == "16x9-1.png" }) {

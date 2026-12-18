@@ -161,6 +161,13 @@ public struct AppSettings: Codable, Hashable, Sendable {
     /// What every new faceless video starts with (your channel's voice,
     /// look, captions, music and shapes). Optional so older files still load.
     public var channel: ChannelPreset?
+    /// Who builds new Studio looks: a model profile id (Claude Code, Antigravity, Codex or an API model).
+    /// Nil: Claude Code if it's there, then the others in turn.
+    public var studioBuilder: String?
+    /// The builder's model, for a signed-in app (nil: the app's own default).
+    public var studioBuilderModel: String?
+    /// One-time changes to saved defaults already applied (1: new videos default to 1 minute).
+    public var defaultsVersion: Int?
 
     public func engine(_ id: String) -> SpeechEngine? { speechEngines.first { $0.id == id } }
     public func model(_ id: String) -> ModelProfile? { models.first { $0.id == id } }
@@ -195,6 +202,16 @@ public struct AppSettings: Codable, Hashable, Sendable {
         s.speechEngines.removeAll { $0.kind == .apple }
         s.speechFallbacks.removeAll { apple.contains($0) }
         if s.speechFallbacks.isEmpty { s.speechFallbacks = ["edge"] }
+        // Kiran, 2026-12-18: new videos start at 1 minute, not the old 9-minute default.
+        if (s.defaultsVersion ?? 0) < 1 {
+            if s.channel?.minutes == 9 { s.channel?.minutes = 1 }
+            s.defaultsVersion = 1
+        }
+        // Testing: CLIPFORGE_STUDIO_BUILDER=antigravity[@model] picks who builds styles.
+        if let b = ProcessInfo.processInfo.environment["CLIPFORGE_STUDIO_BUILDER"] {
+            let parts = b.split(separator: "@", maxSplits: 1).map(String.init)
+            s.studioBuilder = parts[0]; s.studioBuilderModel = parts.count > 1 ? parts[1] : nil
+        }
         // Testing: route every task to one provider (CLIPFORGE_ALL_TASKS=claude-code).
         if let all = ProcessInfo.processInfo.environment["CLIPFORGE_ALL_TASKS"], s.model(all) != nil {
             for t in ModelTask.allCases { s.taskModels[t.rawValue] = all }
@@ -268,7 +285,7 @@ public struct ChannelPreset: Codable, Hashable, Sendable {
     public var music: String = "look"
     public var formats: [AspectPreset] = [.landscape16x9, .portrait9x16]
     /// Usual length of a long video, in minutes.
-    public var minutes: Double = 9
+    public var minutes: Double = 1
     public var audience: String = ""
     public init() {}
 }
