@@ -148,7 +148,7 @@ struct ProjectPicture: View {
 
     static func load(_ url: URL?) async -> NSImage? {
         guard let url else { return nil }
-        if ["png", "jpg", "jpeg"].contains(url.pathExtension.lowercased()) { return NSImage(contentsOf: url) }
+        if ["png", "jpg", "jpeg"].contains(url.pathExtension.lowercased()) { return await Thumbnails.load(url) }
         let asset = AVURLAsset(url: url)
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true

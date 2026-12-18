@@ -121,6 +121,16 @@ if args.first == "cleanup" {
     }
     exit(0)
 }
+if args.first == "voices", args.count >= 2 {
+    // voices <engine id>: what the voice picker lists for that engine.
+    Spike.run {
+        guard let e = AppSettings.load().engine(args[1]) else { print("no engine \(args[1])"); return }
+        let list = await SpeechSynthesizer(engine: e).voiceOptions()
+        print("\(list.count) voices")
+        for v in list.prefix(12) { print("  [\(v.group)] \(v.name) · \(v.detail)") }
+    }
+    exit(0)
+}
 if args.first == "import-style" {
     // import-style <zip or folder> …: adds the style skills in them to Studio.
     for path in args.dropFirst() {

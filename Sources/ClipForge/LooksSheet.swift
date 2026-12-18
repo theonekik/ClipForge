@@ -14,6 +14,8 @@ enum LookChoice: Equatable {
 struct LookGallery: View {
     @Bindable var model: AppModel
     @Binding var choice: LookChoice?
+    /// A full page: bigger cards, more room.
+    var wide = false
     @State private var search = ""
     @State private var category = "All"
     @State private var styles: [Studio.Style] = Studio.styles()
@@ -23,7 +25,10 @@ struct LookGallery: View {
     @State private var toRemove: LookChoice?
     @State private var hiddenCount = StyleLibrary.hidden().count
 
-    private let columns = [GridItem(.adaptive(minimum: 172, maximum: 230), spacing: 14)]
+    private var columns: [GridItem] {
+        wide ? [GridItem(.adaptive(minimum: 230, maximum: 320), spacing: 20)]
+             : [GridItem(.adaptive(minimum: 172, maximum: 230), spacing: 14)]
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -320,13 +325,7 @@ struct LookCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Rectangle().fill(Color.secondary.opacity(0.12))
                 .aspectRatio(16 / 9, contentMode: .fit)
-                .overlay {
-                    if let poster, let image = NSImage(contentsOf: poster) {
-                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-                    } else {
-                        Image(systemName: symbol).font(.system(size: 28)).foregroundStyle(.tertiary)
-                    }
-                }
+                .overlay { PosterImage(url: poster, symbol: symbol) }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: selected ? 3 : 0))
             Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1)

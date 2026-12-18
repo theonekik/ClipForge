@@ -10,8 +10,22 @@ struct ContentView: View {
     }
 
     var body: some View {
+        HStack(spacing: 0) {
+            SideRail(model: model)
+            Divider()
+            page
+        }
+        .navigationTitle(model.page != .video || model.package == nil ? "ClipForge" : model.project.title)
+        .navigationSubtitle(model.page != .video || model.package == nil ? "" : subtitle)
+        .toolbar { if model.package != nil, model.page == .video { toolbar } }
+        .modifier(Sheets(model: model, exportDialogTitle: exportDialogTitle))
+    }
+
+    @ViewBuilder private var page: some View {
         Group {
-            if model.package == nil {
+            if model.page == .styles {
+                StylesPage(model: model)
+            } else if model.package == nil || model.page == .home {
                 HomeView(model: model)
             } else if model.project.kind == .faceless {
                 FacelessWorkspace(model: model)
@@ -31,9 +45,16 @@ struct ContentView: View {
                 }
             }
         }
-        .navigationTitle(model.package == nil ? "ClipForge" : model.project.title)
-        .navigationSubtitle(model.package == nil ? "" : subtitle)
-        .toolbar { if model.package != nil { toolbar } }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct Sheets: ViewModifier {
+    @Bindable var model: AppModel
+    let exportDialogTitle: String
+
+    func body(content: Content) -> some View {
+        content
         .sheet(isPresented: $model.showNewVideo) { NewVideoView(model: model) }
         .sheet(isPresented: $model.showLooks) { LooksSheet(model: model) }
         .sheet(isPresented: $model.showCleanup) { CleanupSheet(model: model) }
@@ -49,7 +70,9 @@ struct ContentView: View {
             Button("OK") { model.errorMessage = nil }
         } message: { Text(model.errorMessage ?? "") }
     }
+}
 
+extension ContentView {
     private var subtitle: String {
         if model.project.kind == .faceless {
             let length = model.project.faceless?.voiceTrack == nil ? "" : " · " + clock(model.project.faceless?.duration ?? 0)
@@ -62,14 +85,6 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Button { model.closeProject() } label: { Label("Home", systemImage: "house") }
-                .help("Back to the start screen (⇧⌘H)")
-                .keyboardShortcut("h", modifiers: [.command, .shift])
-            LibraryButton()
-            Button { model.showNewVideo = true } label: { Label("New Video", systemImage: "plus.rectangle.on.rectangle") }
-                .help("Start a new video")
-        }
         if model.project.kind == .faceless {
             ToolbarItem(placement: .principal) { StagePicker(model: model) }
         } else {
@@ -83,7 +98,7 @@ struct ContentView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if model.project.kind == .explainer {
-            VoiceMenu(model: model)
+            VoicePicker(model: model, choice: $model.project.voice)
 
             Button {
                 Task { await model.narrateAll() }

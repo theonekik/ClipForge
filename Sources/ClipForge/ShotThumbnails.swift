@@ -45,6 +45,8 @@ final class ShotThumbnails {
                     images[ids[i]] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
                 }
             } catch { FileHandle.standardError.write(Data("thumbnails: \(error)\n".utf8)) }
+            // Done: let its WebKit page process go rather than keep it idle in memory.
+            if key == k { self.renderer = nil }
         }
     }
 }

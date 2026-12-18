@@ -118,7 +118,7 @@ public struct VoiceChoice: Codable, Hashable, Sendable {
     public func label(in settings: AppSettings) -> String {
         let engine = settings.engine(self.engine)
         let name = engine?.name ?? self.engine
-        return "\(name) · \(voice ?? engine?.defaultVoice ?? "default voice")"
+        return "\(name) · \(VoiceOption.displayName(voice ?? engine?.defaultVoice ?? "default voice"))"
     }
 
     private enum CodingKeys: String, CodingKey { case engine, voice, provider, name }

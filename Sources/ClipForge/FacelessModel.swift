@@ -85,6 +85,7 @@ struct FacelessRequest {
     var formats: [AspectPreset] = [.landscape16x9, .portrait9x16]
     var captions = CaptionSettings.Style.pop
     var music = "look"
+    var voice: VoiceChoice?
 }
 
 extension AppModel {
@@ -125,7 +126,7 @@ extension AppModel {
             var project = Project(title: title, kind: .faceless)
             project.formats = r.formats.isEmpty ? look.defaultFormats : r.formats
             project.aspect = project.formats.first ?? .landscape16x9
-            project.voice = channel.voice ?? self.project.voice
+            project.voice = r.voice ?? channel.voice ?? self.project.voice
             if let c = look.captions { project.captions = c }
             project.captions.style = r.captions
             var plan = FacelessPlan(look: look.id, chapters: [])

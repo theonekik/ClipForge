@@ -25,6 +25,7 @@ final class AppModel {
     }
     /// Voices each ready engine offers, by engine id.
     var engineVoices: [String: [String]] = [:]
+    let voices = VoiceLibrary()
     /// Latest vision review per scene.
     var reviews: [VideoScene.ID: FrameReviewer.SceneReview] = [:]
     var reviewProgress: String?
@@ -52,6 +53,9 @@ final class AppModel {
     var confirmExportBeforeLook = false
     var showCleanup = false
     var showUsage = false
+    /// Which page the side rail shows.
+    enum Page: Hashable { case home, video, styles }
+    var page = Page.home
     var showLooks = false
 
     private var saveTask: Task<Void, Never>?
@@ -66,6 +70,11 @@ final class AppModel {
         project = .sample()
         if catalog == nil { errorMessage = "ClipForge could not find its templates." }
         cleanUpQuietly()
+        // For screenshots and checks: CLIPFORGE_OPEN=<video> opens it, CLIPFORGE_PAGE=styles shows Styles.
+        let env = ProcessInfo.processInfo.environment
+        if let path = env["CLIPFORGE_OPEN"] { open(URL(fileURLWithPath: path)) }
+        if env["CLIPFORGE_PAGE"] == "styles" { page = .styles }
+        if let st = env["CLIPFORGE_STAGE"], let v = FacelessStage(rawValue: st) { stage = v }
 
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "--project"), i + 1 < args.count {
@@ -108,6 +117,7 @@ final class AppModel {
     /// Saves and goes back to the start screen.
     func closeProject() {
         saveNow()
+        page = .home
         package = nil
         pipeline = nil
         playback = nil
@@ -118,6 +128,7 @@ final class AppModel {
     private func adopt(_ pkg: ProjectPackage, _ project: Project) {
         saveNow()
         package = pkg
+        page = .video
         pipeline = nil
         self.project = project
         selection = project.scenes.first?.id

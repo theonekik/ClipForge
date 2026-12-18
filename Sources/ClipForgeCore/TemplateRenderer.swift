@@ -120,6 +120,7 @@ public final class TemplateRenderer: NSObject, WKNavigationDelegate {
         webView.underPageBackgroundColor = transparent ? .clear : .white
         webView.setValue(!transparent, forKey: "drawsBackground")
 
+        crashed = false
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             navigation = c
             if isFile { webView.loadFileURL(url, allowingReadAccessTo: root) }
@@ -239,6 +240,15 @@ public final class TemplateRenderer: NSObject, WKNavigationDelegate {
                 else { c.resume(returning: value as? String) }
             }
         }
+    }
+
+    /// True once WebKit's page process has died (usually memory pressure).
+    /// The page is gone: load it again before drawing more frames.
+    public private(set) var crashed = false
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        crashed = true
+        navigation?.resume(throwing: RenderError.javaScript("the page's process stopped")); navigation = nil
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

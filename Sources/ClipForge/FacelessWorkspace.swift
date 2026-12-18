@@ -340,7 +340,11 @@ final class FilmPlayerView: NSView {
     override func layout() { super.layout(); captions.frame = bounds }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    private var lastLoad: (page: URL, root: URL, params: [String: JSONValue], format: RenderFormat)?
+    private var reloads = 0
+
     func loadFilm(page: URL, root: URL, params: [String: JSONValue], format: RenderFormat, at t: Double) {
+        lastLoad = (page, root, params, format)
         ready = false
         loadTask?.cancel()
         let foundation = (JSONValue.object(params).foundation as? [String: Any]) ?? [:]
@@ -373,6 +377,15 @@ final class FilmPlayerView: NSView {
                     CATransaction.begin(); CATransaction.setDisableActions(true)
                     layer?.contents = image
                     CATransaction.commit()
+                    reloads = 0
+                } else if renderer.crashed, let l = lastLoad, reloads < 3 {
+                    // WebKit dropped the page (memory pressure): bring it back
+                    // with a fresh page process instead of staying black.
+                    reloads += 1
+                    rendering = false
+                    self.renderer = nil
+                    loadFilm(page: l.page, root: l.root, params: l.params, format: l.format, at: t)
+                    return
                 }
             }
             rendering = false
@@ -567,7 +580,7 @@ struct SoundPanel: View {
     var body: some View {
         Form {
             Section("Voice") {
-                VoiceMenu(model: model)
+                VoicePicker(model: model, choice: $model.project.voice)
                 if model.project.faceless?.voiceIsCurrent == false || model.project.faceless?.voiceTrack?.voice != model.project.voice {
                     Button("Record Voice Again") { model.rebuildFaceless() }
                 }

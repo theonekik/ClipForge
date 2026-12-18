@@ -358,7 +358,11 @@ struct FacelessForm: View {
                         Text("The look's own").tag("look"); Text("None").tag("none")
                         ForEach(MusicBed.Mood.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0.rawValue) }
                     }
-                    LabeledContent("Voice", value: (model.channel.voice ?? model.project.voice).label(in: model.settings))
+                    LabeledContent("Voice") {
+                        VoicePicker(model: model, choice: Binding(
+                            get: { r.voice ?? model.channel.voice ?? model.project.voice },
+                            set: { r.voice = $0 }))
+                    }
                 }
             }
             .formStyle(.grouped)

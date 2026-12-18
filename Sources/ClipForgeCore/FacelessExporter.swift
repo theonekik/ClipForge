@@ -367,10 +367,19 @@ public final class FacelessExporter {
                     overlayLoaded = key
                 }
             }
-            try await Self.write(url: job.url, frames: job.frames, codec: job.codec, format: format,
-                                 renderer: renderer, overlay: job.overlay == nil ? nil : overlay, start: job.from) { f in
-                queue.progress[n] = f * Double(job.frames)
-                progress(queue.progress.values.reduce(0, +) / total)
+            do {
+                try await Self.write(url: job.url, frames: job.frames, codec: job.codec, format: format,
+                                     renderer: renderer, overlay: job.overlay == nil ? nil : overlay, start: job.from) { f in
+                    queue.progress[n] = f * Double(job.frames)
+                    progress(queue.progress.values.reduce(0, +) / total)
+                }
+            } catch where (renderer.crashed || overlay?.crashed == true) && !item.retried {
+                // WebKit dropped a page mid-piece (memory pressure): reload and redo this piece once.
+                try? FileManager.default.removeItem(at: job.url)
+                loaded = nil; overlayLoaded = nil
+                if overlay?.crashed == true { overlay = nil }
+                queue.progress[n] = 0
+                queue.retry(item)
             }
         }
     }
@@ -378,13 +387,16 @@ public final class FacelessExporter {
     @MainActor final class JobQueue {
         private var jobs: [Job]
         private var next = 0
+        private var again: [(index: Int, job: Job, retried: Bool)] = []
         var progress: [Int: Double] = [:]
         init(_ jobs: [Job]) { self.jobs = jobs }
-        func take() -> (index: Int, job: Job)? {
+        func take() -> (index: Int, job: Job, retried: Bool)? {
+            if !again.isEmpty { return again.removeFirst() }
             guard next < jobs.count else { return nil }
             defer { next += 1 }
-            return (next, jobs[next])
+            return (next, jobs[next], false)
         }
+        func retry(_ item: (index: Int, job: Job, retried: Bool)) { again.append((item.index, item.job, true)) }
     }
 
     // MARK: Captions

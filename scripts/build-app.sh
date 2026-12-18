@@ -31,3 +31,5 @@ swift build -c release --product clipforge-cli >/dev/null
 cli=$(swift build -c release --show-bin-path)/clipforge-cli
 codesign --force --timestamp=none --identifier app.clipforge.cli --sign "${identity:--}" $cli
 echo "built $app (signed: ${identity:-ad hoc})"
+# Local builds too, so running them never triggers Keychain prompts.
+"$(dirname "$0")/dev-sign.sh" >/dev/null || true

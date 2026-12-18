@@ -18,7 +18,7 @@ public struct FishAudioTTS: Sendable {
         }
     }
 
-    private let apiKey: String
+    let apiKey: String
     /// Fish TTS model family sent in the `model` header (s3-pro by default).
     public let model: String
     private let base = URL(string: "https://api.fish.audio")!

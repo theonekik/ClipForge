@@ -117,9 +117,12 @@ public struct SpeechSynthesizer: Sendable {
             guard let key = engine.apiKey else { throw NarrationError.failed("no API key") }
             guard let title = voice else { throw NarrationError.failed("choose a Fish Audio voice") }
             let fish = FishAudioTTS(apiKey: key, model: engine.model ?? "s3-pro")
-            let resolved = try await fish.voice(titled: title)
+            // Picked from the list: "Title#id". Typed by hand: a title in your account.
+            let id: String
+            if let hash = title.lastIndex(of: "#") { id = String(title[title.index(after: hash)...]) }
+            else { id = try await fish.voice(titled: title).id }
             let url = base.appendingPathExtension("wav")
-            try await fish.speech(text, voiceID: resolved.id).write(to: url, options: .atomic)
+            try await fish.speech(text, voiceID: id).write(to: url, options: .atomic)
             return url
         }
     }
