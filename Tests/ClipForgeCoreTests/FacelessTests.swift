@@ -194,3 +194,12 @@ let sample = [
     let c = FacelessPlan.chapters(from: "# My Video\n\nFirst words.\n\n## Two\n\nMore.")
     #expect(c.map(\.text) == ["First words.", "More."])
 }
+
+@Test func markdownTitleLineIsRead() {
+    #expect(ScriptWriter.split("# TITLE: Cats and Mugs\n\nWhy do cats push mugs?", fallbackTitle: "x").title == "Cats and Mugs")
+    #expect(ScriptWriter.split("**Title:** Cats\n\nText.", fallbackTitle: "x").title == "Cats")
+}
+
+@Test func agentReplyAfterWarnings() {
+    #expect(AgentCLI.lastJSON("warning: something\n{\"result\":\"hi\"}")?["result"] as? String == "hi")
+}

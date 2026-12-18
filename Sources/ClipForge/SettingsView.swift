@@ -201,7 +201,12 @@ struct ModelEditor: View {
     var body: some View {
         Section {
             // The key, only until it's saved (or found in the environment).
-            if profile.needsKey, profile.apiKey == nil {
+            if let agent = profile.agent {
+                Label(agent.isInstalled ? "Uses your \(agent.label) sign-in and plan. No API key needed."
+                                        : "Install \(agent.label) and sign in to it, then turn this on.",
+                      systemImage: agent.isInstalled ? "person.crop.circle.badge.checkmark" : "arrow.down.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if profile.needsKey, profile.apiKey == nil {
                 KeyField(account: profile.keychainAccount, env: $profile.keyEnv, onChange: { keyVersion += 1 }, showEnv: false)
             }
             Picker("Model", selection: Binding(get: { profile.model }, set: { choose($0) })) {
@@ -210,7 +215,9 @@ struct ModelEditor: View {
                 }
                 ForEach(groupedModels, id: \.0) { group, ids in
                     Section(group) {
-                        ForEach(ids, id: \.self) { id in Text(id).tag(id) }
+                        ForEach(ids, id: \.self) { id in
+                            Text(profile.kind == .agent ? AgentCLI.displayName(id) : id).tag(id)
+                        }
                     }
                 }
             }
@@ -265,12 +272,13 @@ struct ModelEditor: View {
     /// Only models that take images: ClipForge needs vision for shot design and review.
     @State private var visionOnly = true
     private var available: [String] {
-        offered.filter { !visionOnly || $0.vision }.map(\.id)
+        offered.filter { !visionOnly || $0.vision || profile.kind == .agent }.map(\.id)
     }
     @State private var listStatus = ""
 
     /// Models by maker ("nvidia/…", "meta/…"), the maker's name as the heading.
     private var groupedModels: [(String, [String])] {
+        if profile.kind == .agent { return [("Models", available)] }
         let groups = Dictionary(grouping: available) { id in id.contains("/") ? String(id.split(separator: "/")[0]) : "Models" }
         return groups.keys.sorted().map { ($0, groups[$0]!) }
     }
@@ -278,6 +286,7 @@ struct ModelEditor: View {
     private func choose(_ id: String) {
         let oldShort = profile.model.split(separator: "/").last.map(String.init) ?? profile.model
         profile.model = id
+        if profile.kind == .agent { return }
         profile.vision = offered.first { $0.id == id }?.vision ?? ModelClient.looksVisual(id)
         // Keep the name in step with the model when it was named after it.
         let host = URL(string: profile.baseURL)?.host ?? ""

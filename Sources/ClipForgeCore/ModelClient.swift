@@ -4,7 +4,7 @@ import Foundation
 /// Anthropic's Messages API, and OpenAI-compatible chat completions (OpenAI,
 /// NVIDIA NIM, Ollama, LM Studio, MLX server).
 public struct ModelEndpoint: Sendable, CustomStringConvertible {
-    public enum Kind: Sendable { case anthropic, openAICompatible }
+    public enum Kind: Sendable, Equatable { case anthropic, openAICompatible, agent(AgentCLI) }
     public var name: String
     public var kind: Kind
     public var baseURL: URL
@@ -54,7 +54,7 @@ public struct ChatMessage: Sendable {
             switch kind {
             case .anthropic:
                 return ["type": "image", "source": ["type": "base64", "media_type": image.mediaType, "data": b64]]
-            case .openAICompatible:
+            case .openAICompatible, .agent:
                 return ["type": "image_url", "image_url": ["url": "data:\(image.mediaType);base64,\(b64)"]]
             }
         }
@@ -85,8 +85,10 @@ public struct ModelClient: Sendable {
     /// from the provider's own data where it gives it (OpenRouter, Ollama,
     /// Anthropic and Gemini models all take images), else from the name.
     public func availableModels() async throws -> [Offered] {
+        if case .agent(let agent) = endpoint.kind { return await agent.models() }
         var request: URLRequest
         switch endpoint.kind {
+        case .agent: return []
         case .anthropic:
             request = URLRequest(url: URL(string: endpoint.baseURL.appendingPathComponent("v1/models").absoluteString + "?limit=1000")!)
             request.setValue(endpoint.apiKey, forHTTPHeaderField: "x-api-key")
@@ -207,6 +209,12 @@ public struct ModelClient: Sendable {
 
     private func call(system: String, messages: [ChatMessage], maxTokens: Int,
                       json: Bool, lowEffort: Bool = false) async throws -> (String, (Int, Int)) {
+        if case .agent(let agent) = endpoint.kind {
+            // A signed-in app takes plain text; pictures can't be passed through.
+            let prompt = messages.map { ($0.role == .assistant ? "Assistant: " : "") + $0.content }.joined(separator: "\n\n")
+            let suffix = json ? "\n\nReply with the JSON only, no prose and no code fences." : ""
+            return try await agent.complete(system: system, prompt: prompt + suffix, model: endpoint.model)
+        }
         var request: URLRequest
         var body: [String: Any]
         let msgs = messages.map { $0.wire(endpoint.kind) }
@@ -224,6 +232,7 @@ public struct ModelClient: Sendable {
             if json, jsonMode { body["response_format"] = ["type": "json_object"] }
             if endpoint.thinkingOff { body["chat_template_kwargs"] = ["enable_thinking": false] }
             if lowEffort { body["reasoning_effort"] = "low" }
+        case .agent: fatalError("handled above")
         }
         request.httpMethod = "POST"
         request.timeoutInterval = 180
@@ -258,6 +267,7 @@ public struct ModelClient: Sendable {
                 throw ModelError.shape(text)
             }
             return (out, usage)
+        case .agent: return ("", usage)
         }
     }
 }

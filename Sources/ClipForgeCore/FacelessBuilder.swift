@@ -288,7 +288,10 @@ public struct ScriptWriter: Sendable {
     static func split(_ reply: String, fallbackTitle: String) -> (title: String, script: String) {
         var title = String(fallbackTitle.prefix(60))
         if let j = unwrapJSON(reply) { return (j.title.map { String($0.prefix(80)) } ?? title, clean(j.text)) }
-        for line in reply.components(separatedBy: "\n") where line.hasPrefix("TITLE:") {
+        for raw in reply.components(separatedBy: "\n") {
+            // "TITLE: x", "**Title:** x", "# TITLE: x" all count.
+            let line = raw.replacingOccurrences(of: "*", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "# ").union(.whitespaces))
+            guard line.lowercased().hasPrefix("title:") else { continue }
             title = line.dropFirst(6).trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"")))
         }
         return (title, clean(reply))

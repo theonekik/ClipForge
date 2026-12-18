@@ -73,7 +73,16 @@ public struct SpeechEngine: Codable, Hashable, Sendable, Identifiable {
 public struct ModelProfile: Codable, Hashable, Sendable, Identifiable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case anthropic, openAICompatible
-        public var label: String { self == .anthropic ? "Anthropic Messages API" : "OpenAI-compatible API" }
+        /// A signed-in agent app (Claude Code, Codex, Antigravity): its subscription answers, no key.
+        /// `baseURL` is `agent://claude`, `agent://codex` or `agent://antigravity`.
+        case agent
+        public var label: String {
+            switch self {
+            case .anthropic: "Anthropic Messages API"
+            case .openAICompatible: "OpenAI-compatible API"
+            case .agent: "Signed-in app (uses your subscription)"
+            }
+        }
     }
 
     public var id: String
@@ -103,10 +112,17 @@ public struct ModelProfile: Codable, Hashable, Sendable, Identifiable {
 
     public var keychainAccount: String { "model.\(id)" }
     public var apiKey: String? { Secrets.value(account: keychainAccount, env: keyEnv) }
-    public var isReady: Bool { enabled && !model.isEmpty && (!needsKey || apiKey != nil) }
+    /// For a signed-in agent app: which one.
+    public var agent: AgentCLI? { kind == .agent ? AgentCLI(rawValue: baseURL.replacingOccurrences(of: "agent://", with: "")) : nil }
+
+    public var isReady: Bool {
+        if kind == .agent { return enabled && !model.isEmpty && agent?.isInstalled == true }
+        return enabled && !model.isEmpty && (!needsKey || apiKey != nil)
+    }
 
     public var endpoint: ModelEndpoint? {
         guard let url = URL(string: baseURL) else { return nil }
+        if let agent { return ModelEndpoint(name: name, kind: .agent(agent), baseURL: url, apiKey: nil, model: model) }
         return ModelEndpoint(name: name, kind: kind == .anthropic ? .anthropic : .openAICompatible,
                              baseURL: url, apiKey: apiKey, model: model, thinkingOff: answersWithoutThinking)
     }
@@ -169,6 +185,10 @@ public struct AppSettings: Codable, Hashable, Sendable {
         s.speechEngines.removeAll { $0.kind == .apple }
         s.speechFallbacks.removeAll { apple.contains($0) }
         if s.speechFallbacks.isEmpty { s.speechFallbacks = ["edge"] }
+        // Testing: route every task to one provider (CLIPFORGE_ALL_TASKS=claude-code).
+        if let all = ProcessInfo.processInfo.environment["CLIPFORGE_ALL_TASKS"], s.model(all) != nil {
+            for t in ModelTask.allCases { s.taskModels[t.rawValue] = all }
+        }
         return s
     }
 
@@ -215,6 +235,13 @@ public struct AppSettings: Codable, Hashable, Sendable {
                          model: "claude-sonnet-5-5", vision: true, keyEnv: "ANTHROPIC_API_KEY"),
             ModelProfile(id: "openai", name: "OpenAI", enabled: false, baseURL: "https://api.openai.com/v1",
                          model: "", vision: true, keyEnv: "OPENAI_API_KEY"),
+            // Signed-in apps: your Claude, ChatGPT or Google plan answers, no API key.
+            ModelProfile(id: "claude-code", name: "Claude Code", kind: .agent, baseURL: "agent://claude",
+                         model: "sonnet", vision: false, needsKey: false),
+            ModelProfile(id: "codex", name: "Codex", kind: .agent, baseURL: "agent://codex",
+                         model: "gpt-6-luna", vision: false, needsKey: false),
+            ModelProfile(id: "antigravity", name: "Antigravity", kind: .agent, baseURL: "agent://antigravity",
+                         model: "gemini-4-hydrogen-low", vision: false, needsKey: false),
         ],
         taskModels: ["writing": "local-qwen-vl", "planning": "local-qwen-vl", "vision": "local-qwen-vl"]
     )
