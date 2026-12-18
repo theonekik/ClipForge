@@ -182,7 +182,8 @@ public struct VideoScene: Codable, Hashable, Identifiable, Sendable {
 
     public func narrationIsCurrent(voice: VoiceChoice) -> Bool {
         guard let n = narration else { return script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        return n.sourceText == script && n.voice == voice
+        // A clip another voice spoke is out of date: one voice throughout.
+        return n.sourceText == script && n.voice == voice && !n.usedFallback
     }
 }
 

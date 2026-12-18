@@ -202,6 +202,7 @@ public enum Studio {
                 if let s = streamStatus(line) { await status(s) }
             }
             try? out.text.write(to: dir.appendingPathComponent("studio-log-\(attempt).jsonl"), atomically: true, encoding: .utf8)
+            if let e = claudeError(out.text) { throw StudioError.failed(e) }
             if out.status != 0 { throw StudioError.failed("Claude Code stopped (exit \(out.status)). Log: \(dir.path)") }
             await status("Checking the look in both shapes")
             let check = try await Self.check(folder: dir, id: id)
@@ -237,6 +238,7 @@ public enum Studio {
                     "--add-dir", sources.path]
         if let model { args += ["--model", model] }
         let out = try await run(claude, args, cwd: dir) { line in if let s = streamStatus(line) { await status(s) } }
+        if let e = claudeError(out.text) { throw StudioError.failed(e) }
         let n = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix("studio-log-") }.count + 1
         try? out.text.write(to: dir.appendingPathComponent("studio-log-\(n).jsonl"), atomically: true, encoding: .utf8)
         if out.status != 0 { throw StudioError.failed("Claude Code stopped (exit \(out.status)). Log: \(dir.path)") }
@@ -342,6 +344,17 @@ public enum Studio {
     }
 
     /// A short line for the Activity panel from one stream-json event.
+    /// Claude Code's own failure (a usage limit, a sign-in problem) from its final result line.
+    static func claudeError(_ text: String) -> String? {
+        for line in text.split(separator: "\n").reversed() {
+            guard let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  j["type"] as? String == "result" else { continue }
+            guard j["is_error"] as? Bool == true else { return nil }
+            return "Claude Code: " + ((j["result"] as? String) ?? (j["api_error"] as? String) ?? "it stopped with an error")
+        }
+        return nil
+    }
+
     static func streamStatus(_ line: String) -> String? {
         guard let data = line.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               j["type"] as? String == "assistant", let msg = j["message"] as? [String: Any],

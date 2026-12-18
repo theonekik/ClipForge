@@ -4,6 +4,11 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var model: AppModel
 
+    private var exportDialogTitle: String {
+        let p = model.project.faceless?.pendingLook
+        return p?.state == .failed ? "\(p!.styleName) couldn't be built" : "\(p?.styleName ?? "The new look") isn't ready yet"
+    }
+
     var body: some View {
         Group {
             if model.project.kind == .faceless {
@@ -29,6 +34,12 @@ struct ContentView: View {
         .toolbar { toolbar }
         .sheet(isPresented: $model.showNewVideo) { NewVideoView(model: model) }
         .sheet(isPresented: $model.showLooks) { LooksSheet(model: model) }
+        .confirmationDialog(exportDialogTitle, isPresented: $model.confirmExportBeforeLook) {
+            Button("Export in \(model.currentLook?.name ?? "Current Look")") { model.exportFaceless(anyway: true) }
+            Button("Wait", role: .cancel) {}
+        } message: {
+            Text("This video is still in \(model.currentLook?.name ?? "its first look"). It switches when the new look is ready.")
+        }
         .alert("ClipForge", isPresented: Binding(get: { model.errorMessage != nil },
                                                   set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") { model.errorMessage = nil }

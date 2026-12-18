@@ -58,6 +58,20 @@ public struct FacelessPlan: Codable, Hashable, Sendable {
     public var sound: SoundSettings
     /// Seconds the picture holds after the last word.
     public var tail: Double = 0.9
+    /// A Studio look being built for this video; it uses `look` until then.
+    public var pendingLook: PendingLook?
+
+    public struct PendingLook: Codable, Hashable, Sendable {
+        public enum State: String, Codable, Sendable { case building, ready, failed }
+        public var styleID: String
+        public var styleName: String
+        public var lookID: String
+        public var state: State
+        public var message: String?
+        public init(styleID: String, styleName: String, lookID: String, state: State = .building, message: String? = nil) {
+            self.styleID = styleID; self.styleName = styleName; self.lookID = lookID; self.state = state; self.message = message
+        }
+    }
 
     public init(look: String, chapters: [Chapter], voiceTrack: VoiceTrack? = nil, shots: [Shot] = [],
                 sound: SoundSettings = .init()) {

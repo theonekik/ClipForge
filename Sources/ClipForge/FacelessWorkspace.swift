@@ -237,6 +237,11 @@ struct FilmPlayerArea: View {
                 PlayerBar(playback: playback, model: model)
             }
         }
+        .overlay(alignment: .top) {
+            if let pending = model.project.faceless?.pendingLook {
+                PendingLookBanner(model: model, pending: pending).padding(.top, 10)
+            }
+        }
     }
 }
 
@@ -1083,5 +1088,50 @@ struct ShortCard: View {
     private func shotAt(_ t: Double) -> Shot.ID? {
         guard let plan = model.project.faceless else { return nil }
         return plan.timings().lastIndex { $0.start <= t + 0.05 }.map { plan.shots[$0].id }
+    }
+}
+
+/// Says plainly which look the video is using while its chosen look is built,
+/// or why the chosen look couldn't be built.
+struct PendingLookBanner: View {
+    @Bindable var model: AppModel
+    let pending: FacelessPlan.PendingLook
+
+    var body: some View {
+        let current = model.currentLook?.name ?? "the default look"
+        HStack(spacing: 10) {
+            switch pending.state {
+            case .building:
+                ProgressView().controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Building \(pending.styleName)…").font(.callout.weight(.semibold))
+                    Text("Showing \(current) until it's ready. It switches by itself.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let detail = model.pendingLookJob?.detail {
+                        Text(detail).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                }
+                Button("Stop") { model.dismissPendingLook() }.controlSize(.small)
+            case .failed:
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Couldn't build \(pending.styleName). Still using \(current).")
+                        .font(.callout.weight(.semibold))
+                    if let m = pending.message {
+                        Text(m).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Button("Try Again") { model.retryPendingLook() }.controlSize(.small)
+                Button("Keep \(current)") { model.dismissPendingLook() }.controlSize(.small)
+            case .ready:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Text("\(pending.styleName) is ready.").font(.callout.weight(.semibold))
+                Button("Use It") { model.applyReadyLook() }.controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
     }
 }

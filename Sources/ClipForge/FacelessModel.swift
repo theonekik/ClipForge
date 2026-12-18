@@ -186,8 +186,12 @@ extension AppModel {
 
     // MARK: Export
 
-    func exportFaceless(_ only: AspectPreset? = nil) {
+    func exportFaceless(_ only: AspectPreset? = nil, anyway: Bool = false) {
         guard let package, let catalog, let looks else { return }
+        if !anyway, let pending = project.faceless?.pendingLook, pending.state != .ready {
+            confirmExportBeforeLook = true
+            return
+        }
         saveNow()
         let project = self.project
         let formats = only.map { [$0] } ?? project.exportFormats
@@ -392,8 +396,10 @@ extension AppModel {
     }
 
     /// Has Claude Code make a new look from a Studio style, in the background.
+    /// The video keeps its current look until then, and says so on the player;
+    /// when the look is ready it switches, even if another video is open by then.
     func makeStudioLook(_ style: Studio.Style, useIt: Bool) {
-        guard let root = looks?.root else { return }
+        guard let root = looks?.root, let videoURL = package?.url else { return }
         let id = Studio.newLookID(for: style, taken: Set(looks?.looks.map(\.id) ?? []))
         // Sample params from this video if it has a voice, so the check uses real narration.
         var sample: [String: JSONValue] = [:]
@@ -402,21 +408,84 @@ extension AppModel {
                 .filmParams(plan: plan, project: project, look: look, aspect: .landscape16x9,
                             format: AspectPreset.landscape16x9.format(fps: 30)))
         }
-        activity.run("New look: \(style.name)") { [weak self] job in
-            if !Studio.isSetUp {
-                try await Studio.setUp { s in await MainActor.run { job.detail = s } }
-            }
-            guard !sample.isEmpty else { throw Studio.StudioError.failed("Open a faceless video with a voice first; Studio tests the look with it.") }
-            let r = try await Studio.makeLook(style: style, id: id, builtInLooks: root, sample: sample) { s in
-                await MainActor.run { job.detail = s }
-            }
-            guard let self else { return }
-            self.looks = LookCatalog(root: root)
-            if !r.problems.isEmpty {
-                throw Studio.StudioError.failed(r.problems.prefix(3).joined(separator: "; "))
-            }
-            job.result = r.folder.appendingPathComponent("poster.png")
-            if useIt { self.useLook(r.lookID) }
+        if useIt {
+            updatePendingLook(at: videoURL) { $0 = .init(styleID: style.id, styleName: style.name, lookID: id) }
         }
+        let job = activity.run("New look: \(style.name)") { [weak self] job in
+            do {
+                if !Studio.isSetUp {
+                    try await Studio.setUp { s in await MainActor.run { job.detail = s } }
+                }
+                guard !sample.isEmpty else { throw Studio.StudioError.failed("this video has no voice yet. Build the voice first, then try again.") }
+                let r = try await Studio.makeLook(style: style, id: id, builtInLooks: root, sample: sample) { s in
+                    await MainActor.run { job.detail = s }
+                }
+                guard let self else { return }
+                self.looks = LookCatalog(root: root)
+                if !r.problems.isEmpty {
+                    throw Studio.StudioError.failed("the look didn't pass its check: " + r.problems.prefix(2).joined(separator: "; "))
+                }
+                job.result = r.folder.appendingPathComponent("poster.png")
+                if useIt {
+                    self.updatePendingLook(at: videoURL) { $0?.state = .ready; $0?.message = nil }
+                    if self.package?.url == videoURL { self.applyReadyLook() }
+                }
+            } catch {
+                if useIt, !(error is CancellationError) {
+                    self?.updatePendingLook(at: videoURL) { $0?.state = .failed; $0?.message = "\(error)" }
+                } else if useIt {
+                    self?.updatePendingLook(at: videoURL) { $0 = nil }
+                }
+                throw error
+            }
+        }
+        studioJobs[videoURL] = job
+    }
+
+    /// The running Studio job for the open video's pending look.
+    var pendingLookJob: Activity.Job? {
+        guard let url = package?.url, let job = studioJobs[url], job.state == .running else { return nil }
+        return job
+    }
+
+    /// Changes a video's pending look, whether or not that video is open.
+    func updatePendingLook(at url: URL, _ change: (inout FacelessPlan.PendingLook?) -> Void) {
+        if package?.url == url, project.faceless != nil {
+            change(&project.faceless!.pendingLook)
+            saveNow()
+            return
+        }
+        let pkg = ProjectPackage(url: url)
+        guard var other = try? pkg.load(), other.faceless != nil else { return }
+        change(&other.faceless!.pendingLook)
+        try? pkg.save(other)
+    }
+
+    /// On opening a video: switch to a look that finished while it was closed,
+    /// and notice a build that stopped because ClipForge quit.
+    func applyReadyLook() {
+        guard let pending = project.faceless?.pendingLook, let url = package?.url else { return }
+        switch pending.state {
+        case .ready:
+            project.faceless!.pendingLook = nil
+            if looks?.look(pending.lookID) != nil { useLook(pending.lookID) }
+            saveNow()
+        case .building where studioJobs[url]?.state != .running:
+            updatePendingLook(at: url) { $0?.state = .failed; $0?.message = "The build stopped when ClipForge quit." }
+        default: break
+        }
+    }
+
+    /// Builds the pending look again after it failed.
+    func retryPendingLook() {
+        guard let pending = project.faceless?.pendingLook,
+              let style = Studio.styles().first(where: { $0.id == pending.styleID }) else { return }
+        makeStudioLook(style, useIt: true)
+    }
+
+    func dismissPendingLook() {
+        guard let url = package?.url else { return }
+        studioJobs[url]?.cancel()
+        updatePendingLook(at: url) { $0 = nil }
     }
 }

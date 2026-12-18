@@ -46,6 +46,10 @@ final class AppModel {
     /// Background work: building, designing, exporting. Shown in Activity.
     let activity = Activity()
     let thumbs = ShotThumbnails()
+    /// Studio look builds, by the video they're for.
+    var studioJobs: [URL: Activity.Job] = [:]
+    /// Asks before exporting while the video's chosen look is still being built.
+    var confirmExportBeforeLook = false
     var showLooks = false
 
     private var saveTask: Task<Void, Never>?
@@ -121,6 +125,7 @@ final class AppModel {
         }
         UserDefaults.standard.set(pkg.url.path, forKey: Self.lastProjectKey)
         NSDocumentController.shared.noteNewRecentDocumentURL(pkg.url)
+        applyReadyLook()
     }
 
     private func scheduleSave() {

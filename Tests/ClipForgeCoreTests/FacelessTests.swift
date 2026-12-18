@@ -109,3 +109,9 @@ let sample = [
     #expect(maker.score("Why do we sleep?", text: "Why do we sleep?", duration: 40, chapterStart: true)
             > maker.score("And then it stopped.", text: "And then it stopped.", duration: 40, chapterStart: false))
 }
+
+@Test func studioReportsClaudeUsageLimit() {
+    let log = #"{"type":"result","is_error":true,"result":"You've hit your 5-hour limit"}"#
+    #expect(Studio.claudeError(log)?.contains("5-hour limit") == true)
+    #expect(Studio.claudeError(#"{"type":"result","is_error":false,"result":"ok"}"#) == nil)
+}

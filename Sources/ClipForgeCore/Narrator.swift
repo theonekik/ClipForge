@@ -21,8 +21,8 @@ public struct Narrator: Sendable {
 
     /// `fallback: false` keeps to the chosen voice (a voice track must be one
     /// voice throughout) and retries it after `retryDelays` instead.
-    public func narrate(_ text: String, voice: VoiceChoice, into package: ProjectPackage, fallback: Bool = true,
-                        retryDelays: [Double] = []) async throws -> Narration {
+    public func narrate(_ text: String, voice: VoiceChoice, into package: ProjectPackage, fallback: Bool = false,
+                        retryDelays: [Double] = [3, 10, 30]) async throws -> Narration {
         try package.ensureFolders()
         let attempts = fallback
             ? [voice] + settings.speechFallbacks.filter { $0 != voice.engine }.map { VoiceChoice(engine: $0) }
