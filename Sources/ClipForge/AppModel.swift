@@ -74,6 +74,8 @@ final class AppModel {
     static let lastProjectKey = "lastProjectPath"
 
     init() {
+        // A shared build carries every style and built look: copy them in on first launch.
+        Seeder.run(bundleResources: Bundle.main.resourceURL)
         catalog = TemplateCatalog.locateRoot().flatMap { try? TemplateCatalog(root: $0) }
         looks = LookCatalog.locateRoot().map { LookCatalog(root: $0) }
         skills = SkillCatalog.locateRoot().map(SkillCatalog.init) ?? SkillCatalog(root: URL(fileURLWithPath: "/nonexistent"))

@@ -174,9 +174,19 @@ public struct AppSettings: Codable, Hashable, Sendable {
             .appendingPathComponent("ClipForge/settings.json")
     }
 
+    /// A new Mac: route every task to a signed-in app if there is one (Claude Code first),
+    /// so a Claude, ChatGPT or Google plan works with no setup.
+    public static var firstRun: AppSettings {
+        var s = AppSettings.defaults
+        if let agent = ["claude-code", "antigravity", "codex"].first(where: { s.model($0)?.isReady == true }) {
+            for t in ModelTask.allCases where t != .vision { s.taskModels[t.rawValue] = agent }
+        }
+        return s
+    }
+
     public static func load() -> AppSettings {
         guard let data = try? Data(contentsOf: fileURL),
-              var s = try? JSONDecoder().decode(AppSettings.self, from: data) else { return .defaults }
+              var s = try? JSONDecoder().decode(AppSettings.self, from: data) else { return .firstRun }
         // Presets added in later versions appear without disturbing edits.
         for e in AppSettings.defaults.speechEngines where s.engine(e.id) == nil { s.speechEngines.append(e) }
         for m in AppSettings.defaults.models where s.model(m.id) == nil { s.models.append(m) }

@@ -35,6 +35,16 @@ if args.first == "engines" {
     print("fallbacks: \(settings.speechFallbacks.joined(separator: " → "))")
     exit(0)
 }
+if args.first == "seed", args.count >= 3 {
+    // seed <app>/Contents/Resources <folder>: what a new Mac gets on first launch.
+    Seeder.run(bundleResources: URL(fileURLWithPath: args[1]), into: URL(fileURLWithPath: args[2]))
+    print("seeded \(args[2])"); exit(0)
+}
+if args.first == "first-run" {
+    let s = AppSettings.firstRun
+    for t in ModelTask.allCases { print("\(t.label): \(s.taskModels[t.rawValue] ?? "-")") }
+    exit(0)
+}
 if args.first == "models" {
     for m in settings.models {
         print("\(m.id.padding(toLength: 24, withPad: " ", startingAt: 0)) \(m.isReady ? "ready " : (m.enabled ? "no key" : "off   ")) \(m.vision ? "vision" : "text  ") \(m.model)")

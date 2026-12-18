@@ -96,7 +96,7 @@ public struct SpeechSynthesizer: Sendable {
 
         case .edge:
             guard let exe = Tool.find("edge-tts") else {
-                throw NarrationError.failed("the edge-tts tool isn't installed (pipx install edge-tts)")
+                throw NarrationError.failed("the free voice isn't set up yet: Settings → Voices → Set Up Free Voice")
             }
             let url = base.appendingPathExtension("mp3")
             let textFile = base.appendingPathExtension("txt")
@@ -252,7 +252,10 @@ public enum Tool {
     public static func find(_ name: String) -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        let dirs = path + ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin"]
+        // pip --user puts tools in ~/Library/Python/<version>/bin.
+        let userPython = ((try? FileManager.default.contentsOfDirectory(atPath: "\(home)/Library/Python")) ?? [])
+            .sorted(by: >).map { "\(home)/Library/Python/\($0)/bin" }
+        let dirs = path + ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin"] + userPython
         return dirs.map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 

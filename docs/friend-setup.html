@@ -1,0 +1,39 @@
+<html><head><meta charset="utf-8"><title>ClipForge: setup</title>
+<style>body{font-family:-apple-system,Helvetica;font-size:13pt;line-height:1.45}h1{font-size:20pt}h2{font-size:15pt;margin-top:18pt}code{font-family:Menlo;font-size:11pt}</style></head><body>
+<h1>Welcome to ClipForge</h1>
+<p>ClipForge turns an idea into a finished faceless video for YouTube, in both 16:9 and 9:16, plus thumbnails, carousels and Shorts. This is a test build. It needs a Mac with Apple silicon (M1 or later) running macOS 26.</p>
+
+<h2>1. Install</h2>
+<p>Drag <b>ClipForge</b> onto <b>Applications</b> in this window, then open it from Applications.</p>
+<p>macOS will say it can't check the app, because it isn't from the App Store. Click <b>Done</b>, then open <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b> next to ClipForge. You only do this once.</p>
+<p>The first launch takes a few seconds longer while it unpacks all the styles.</p>
+
+<h2>2. Choose the AI that writes</h2>
+<p>ClipForge uses AI to write scripts and design the pictures. The easiest choice is a plan you already pay for:</p>
+<ul>
+<li><b>Claude plan:</b> install Claude Code (<code>curl -fsSL https://claude.ai/install.sh | bash</code> in Terminal) and sign in once by running <code>claude</code>. ClipForge then uses it automatically, with no key.</li>
+<li><b>ChatGPT plan:</b> install and sign in to Codex.</li>
+<li><b>Google plan:</b> install and sign in to Antigravity.</li>
+</ul>
+<p>In <b>ClipForge → Settings → Models</b> you can pick which one does each job and which model it uses (for Claude Code: Sonnet, Opus, Fable or Haiku). You can also add API keys there for NVIDIA (free), Gemini, OpenRouter, Anthropic or OpenAI.</p>
+<p>If you install Claude Code after opening ClipForge for the first time, set <b>Script writing</b> and <b>Scene planning</b> to Claude Code in Settings → Models.</p>
+
+<h2>3. Set up the voice</h2>
+<p>The free voice (Microsoft Edge voices) needs a one-time setup: <b>Settings → Voices → Set Up Free Voice</b>. If macOS offers to install developer tools, accept, wait for it to finish, then click the button again. You can instead add a Gemini, ElevenLabs or Fish Audio key in the same place.</p>
+
+<h2>4. Make a video</h2>
+<ol>
+<li>Click <b>New Video</b>, type your idea, and pick a length, a voice and a style.</li>
+<li><b>Pitch Scripts</b> has several models compete for the best script; <b>Write Directly</b> is faster.</li>
+<li>ClipForge writes the script, records the voice and designs every shot. Check the pictures, then <b>Export</b>.</li>
+<li>Videos are saved in <b>Movies → ClipForge</b>.</li>
+</ol>
+<p>The <b>Styles</b> page shows every style. Click one, then <b>New Video in This Style</b>. Styles under <b>Ready</b> start straight away. A style that isn't built yet is made by Claude Code the first time, which takes 20 to 60 minutes.</p>
+
+<h2>Good to know</h2>
+<ul>
+<li>Your keys stay in your own Mac's Keychain. Nothing is shared with the person who sent you this.</li>
+<li><b>Free Up Space</b> in the ClipForge menu clears files the app can make again.</li>
+<li>Found a problem? Note what you clicked and send a screenshot.</li>
+</ul>
+</body></html>

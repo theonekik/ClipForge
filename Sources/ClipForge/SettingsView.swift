@@ -20,9 +20,31 @@ struct SettingsView: View {
 
 struct VoicesSettings: View {
     @Bindable var model: AppModel
+    @State private var edgeReady = EdgeVoiceSetup.isInstalled
+    @State private var edgeStatus = ""
 
     var body: some View {
         Form {
+            if !edgeReady {
+                Section {
+                    HStack {
+                        Label("The free Edge voice needs a one-time setup.", systemImage: "waveform.badge.plus")
+                        Spacer()
+                        Button(edgeStatus == "Setting up…" ? "Setting Up…" : "Set Up Free Voice") {
+                            Task {
+                                edgeStatus = "Setting up…"
+                                do { try await EdgeVoiceSetup.install(); edgeReady = true; edgeStatus = ""
+                                     await model.refreshVoices() }
+                                catch { edgeStatus = "\(error)" }
+                            }
+                        }
+                        .buttonStyle(.primary).disabled(edgeStatus == "Setting up…")
+                    }
+                    if !edgeStatus.isEmpty, edgeStatus != "Setting up…" {
+                        Text(edgeStatus).font(.caption).foregroundStyle(.orange)
+                    }
+                } header: { Text("Free voice") }
+            }
             Section {
                 List {
                     ForEach(model.settings.speechFallbacks, id: \.self) { id in

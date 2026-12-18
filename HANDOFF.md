@@ -1,6 +1,6 @@
 # ClipForge handoff
 
-Everything another coding agent (Codex, Antigravity, Claude Code, anyone) needs to continue ClipForge development. Last updated 2026-12-18 at **v0.5.1** (`473a23c`, branch `faceless/redesign`).
+Everything another coding agent (Codex, Antigravity, Claude Code, anyone) needs to continue ClipForge development. Last updated 2026-12-18 at **v0.6.0** (branch `faceless/redesign`).
 
 Read this file, then [AGENTS.md](AGENTS.md) for the working rules. The rules are not optional: several of them exist because of bugs the owner hit.
 
@@ -60,7 +60,7 @@ Looks/                     built-in faceless looks (web pages: index.html + engi
 Templates/                 explainer templates (web pages) + runtime
 Skills/                    built-in explainer "skills" (template sets)
 Support/                   Info.plists and entitlements
-scripts/                   build-app.sh, dev-sign.sh, regress.sh
+scripts/                   build-app.sh, dev-sign.sh, regress.sh, make-dmg.sh
 docs/                      architecture and phase notes (older, still accurate on fundamentals)
 out/                       scratch test projects (git-ignored)
 ```
@@ -71,6 +71,8 @@ out/                       scratch test projects (git-ignored)
 |---|---|---|
 | Project format | `Project.swift`, `ProjectPackage.swift`, `Faceless.swift` | A video is a `.clipforge` folder: `project.json`, `media/`, `cache/`, `exports/`, `usage.jsonl`. Old files must keep decoding: new fields are optional or have defaults in `init(from:)`. |
 | Settings and keys | `Settings.swift`, `Secrets.swift` | `~/Library/Application Support/ClipForge/settings.json`. API keys live in ONE Keychain item (service `app.clipforge`, account `api-keys`, JSON dictionary), read once, lazily. |
+| Signed-in apps | `AgentCLI.swift` | Claude Code (`claude -p`, models sonnet/opus/fable/haiku), Codex (`codex exec`, models from `~/.codex/models_cache.json`) and Antigravity (`agy -p`, `agy models`) as model providers: `ModelProfile.Kind.agent`, `baseURL` `agent://claude|codex|antigravity`. Text only (no images). `AppSettings.firstRun` routes tasks to the first installed one on a new Mac. Test with `CLIPFORGE_ALL_TASKS=claude-code`. |
+| Shareable build | `Seeder.swift`, `scripts/make-dmg.sh`, `docs/friend-setup.html` | `make-dmg.sh` builds with `SEED=1`: styles, built looks and posters go in `Resources/Seed` (no .git, videos, logs, briefs), signed ad hoc so no personal certificate is inside. `Seeder` copies anything missing into Application Support once per build. `EdgeVoiceSetup` installs edge-tts with `/usr/bin/python3 -m pip install --user`. |
 | Models | `ModelClient.swift`, `ModelChain.swift` | OpenAI-compatible and Anthropic APIs, model discovery (`availableModels`), vision detection. `ModelChain` = ask a task's model, then fast stand-ins on the same key, then other providers, with time limits and retries. |
 | Script writing | `FacelessBuilder.swift` (`ScriptWriter`) | Word budget = minutes × speaking rate (Edge 152 wpm). Outline then chapters for long videos. `fit()` tightens or fills out, `tidy()` removes looped sentences and unfinished endings. `ScriptWriter.write(writers:)` falls back writer by writer. |
 | Script shoot-out | `ScriptShootout.swift` | 3 models pitch (title, hook, chapter plan), score each other blind. Total = hook and content equal, capped at content + 1.5. 45 s limit per pitch, 40 s per judge. `alternates(of:)` finds other strong models on the same key. `retrying` and `limited` helpers live here. |
@@ -204,6 +206,7 @@ rm -rf /Applications/ClipForge.app && ditto "$NEW_APP" /Applications/ClipForge.a
 
 | Version | What |
 |---|---|
+| 0.6.0 | Signed-in Claude Code, Codex and Antigravity as providers (no API key); shareable .dmg with every style and built look; Set Up Free Voice; new Macs use a signed-in app automatically |
 | 0.5.1 | Regression fixes: slow or busy models no longer stall writing, shot design, thumbnails or carousels; 45 s Shorts land on length; a pasted `# Title` isn't narrated |
 | 0.5.0 | Live carousel; scripts fit the chosen length with a proper ending; faster shoot-out (limits, streaming, top pitch to confirm, hook and content equal); writer fallback; New Video in This Style |
 | 0.4.1 | Open video as a tile in the rail; sound design kit (Subtle, Cinematic, Punchy) |
