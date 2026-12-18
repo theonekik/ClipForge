@@ -26,4 +26,8 @@ xcrun actool --compile $app/Contents/Resources --platform macosx --minimum-deplo
 # Sign with the first Apple Development identity if there is one, else ad hoc.
 identity=$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/{print $2; exit}')
 codesign --force --options runtime --timestamp=none --sign "${identity:--}" $app
+# The command-line tool too, with the same identity, so the Keychain trusts both.
+swift build -c release --product clipforge-cli >/dev/null
+cli=$(swift build -c release --show-bin-path)/clipforge-cli
+codesign --force --timestamp=none --identifier app.clipforge.cli --sign "${identity:--}" $cli
 echo "built $app (signed: ${identity:-ad hoc})"
