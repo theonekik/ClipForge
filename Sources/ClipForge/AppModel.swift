@@ -50,6 +50,7 @@ final class AppModel {
     var studioJobs: [URL: Activity.Job] = [:]
     /// Asks before exporting while the video's chosen look is still being built.
     var confirmExportBeforeLook = false
+    var showCleanup = false
     var showLooks = false
 
     private var saveTask: Task<Void, Never>?
@@ -63,6 +64,7 @@ final class AppModel {
         skills = SkillCatalog.locateRoot().map(SkillCatalog.init) ?? SkillCatalog(root: URL(fileURLWithPath: "/nonexistent"))
         project = .sample()
         if catalog == nil { errorMessage = "ClipForge could not find its templates." }
+        cleanUpQuietly()
 
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "--project"), i + 1 < args.count {

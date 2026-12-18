@@ -93,6 +93,22 @@ if args.first == "studio-improve" {
     }
     exit(0)
 }
+if args.first == "cleanup" {
+    // clipforge cleanup [--dry-run] [extra project…]: removes files ClipForge can make again.
+    let extra = args.dropFirst(1).filter { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: $0) }
+    let items = Cleanup.find(projects: Cleanup.projects(extra: extra))
+    for kind in Cleanup.Item.Kind.allCases {
+        let these = items.filter { $0.kind == kind }
+        guard !these.isEmpty else { continue }
+        print("\(kind.rawValue): \(Cleanup.format(these.map(\.bytes).reduce(0, +))) in \(these.count) item(s)")
+    }
+    if args.contains("--dry-run") {
+        print("would free \(Cleanup.format(items.map(\.bytes).reduce(0, +)))")
+    } else {
+        print("freed \(Cleanup.format(Cleanup.remove(items)))")
+    }
+    exit(0)
+}
 if args.first == "studio-setup" {
     Spike.run { try await Studio.setUp { print($0) }; print("ready: \(Studio.styles().count) styles") }
     exit(0)

@@ -23,6 +23,9 @@ struct ClipForgeApp: App {
                 Button("New Empty Project…") { newProject() }.keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("Open Project…") { openProject() }.keyboardShortcut("o")
             }
+            CommandGroup(after: .appSettings) {
+                Button("Free Up Space…") { model.showCleanup = true }
+            }
             CommandGroup(replacing: .saveItem) {
                 Button("Save") { model.saveNow() }.keyboardShortcut("s")
             }

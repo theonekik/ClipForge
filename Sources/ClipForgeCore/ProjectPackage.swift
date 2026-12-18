@@ -41,6 +41,16 @@ public struct ProjectPackage: Sendable, Hashable {
         try enc.encode(project).write(to: projectFile, options: .atomic)
     }
 
+    /// Media files no scene, voice track, footage or music refers to.
+    public func unusedMedia(keeping project: Project) -> [URL] {
+        var used = Set(project.scenes.compactMap { $0.narration?.file })
+        if let track = project.faceless?.voiceTrack { used.insert(track.file); used.formUnion(track.paragraphFiles) }
+        if let footage = project.footage { used.insert(footage.file) }
+        if let music = project.faceless?.sound.music, !music.hasPrefix("/") { used.insert(music) }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: media.path)) ?? []
+        return files.filter { !used.contains($0) && !$0.hasPrefix(".") }.map { media.appendingPathComponent($0) }
+    }
+
     /// Removes media files no scene refers to.
     public func pruneMedia(keeping project: Project) {
         var used = Set(project.scenes.compactMap { $0.narration?.file })
