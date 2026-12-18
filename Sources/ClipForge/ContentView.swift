@@ -12,10 +12,11 @@ struct ContentView: View {
     var body: some View {
         HStack(spacing: 0) {
             SideRail(model: model)
-            Divider()
+            Divider().opacity(0.4)
             page
         }
-        .navigationTitle(model.page != .video || model.package == nil ? "ClipForge" : model.project.title)
+        .background { StudioBackdrop() }
+        .navigationTitle(model.page != .video || model.package == nil ? "ClipForge Studio" : model.project.title)
         .navigationSubtitle(model.page != .video || model.package == nil ? "" : subtitle)
         .toolbar { if model.package != nil, model.page == .video { toolbar } }
         .modifier(Sheets(model: model, exportDialogTitle: exportDialogTitle))
@@ -25,6 +26,8 @@ struct ContentView: View {
         Group {
             if model.page == .styles {
                 StylesPage(model: model)
+            } else if model.page == .projects {
+                HomeView(model: model, allProjects: true)
             } else if model.package == nil || model.page == .home {
                 HomeView(model: model)
             } else if model.project.kind == .faceless {
@@ -65,7 +68,7 @@ private struct Sheets: ViewModifier {
         } message: {
             Text("This video is still in \(model.currentLook?.name ?? "its first look"). It switches when the new look is ready.")
         }
-        .alert("ClipForge", isPresented: Binding(get: { model.errorMessage != nil },
+        .alert("ClipForge Studio", isPresented: Binding(get: { model.errorMessage != nil },
                                                   set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") { model.errorMessage = nil }
         } message: { Text(model.errorMessage ?? "") }

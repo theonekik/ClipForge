@@ -1,20 +1,26 @@
 import ClipForgeCore
 import SwiftUI
 
-/// The slim rail on the left: where you are, and background work at a glance.
+/// The sidebar (ClipForge Studio look): where you are, the open video, background
+/// work and whether the AI is ready, at a glance.
 struct SideRail: View {
     @Bindable var model: AppModel
     @State private var showActivity = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             item("Home", "house", .home).keyboardShortcut("h", modifiers: [.command, .shift]).help("Home (⇧⌘H)")
+            item("Projects", "folder", .projects).help("Every video you've made")
             item("Styles", "paintpalette", .styles).help("Every look and style")
-            Button { model.showNewVideo = true } label: { RailLabel(title: "New", icon: "plus", selected: false) }
+            Button { model.showNewVideo = true } label: { RailLabel(title: "Templates", icon: "square.grid.2x2", selected: false) }
+                .buttonStyle(.plain).help("Quick explainers and every kind of video")
+            Divider().padding(.vertical, 8).padding(.horizontal, 8)
+            Button { model.showNewVideo = true } label: { RailLabel(title: "Create", icon: "plus", selected: false) }
                 .buttonStyle(.plain).help("Start a new video (⌘N)")
             // The video you have open, as a picture, so you can jump back to it.
             if model.package != nil {
-                Divider().frame(width: 40).padding(.vertical, 4)
+                Divider().padding(.vertical, 8).padding(.horizontal, 8)
                 Button { model.page = .video } label: { OpenVideoTile(model: model, selected: model.page == .video) }
                     .buttonStyle(.plain)
                     .help("Back to “\(model.project.title)”")
@@ -22,18 +28,41 @@ struct SideRail: View {
             }
             Spacer()
             activity
+            status
             SettingsLink { RailLabel(title: "Settings", icon: "gearshape", selected: false) }
                 .buttonStyle(.plain)
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, 16).padding(.horizontal, 12)
         .animation(Theme.quick, value: model.package != nil)
-        .frame(width: 72)
-        .background(.background.secondary)
+        .frame(width: 184)
+        .background(scheme == .dark ? AnyShapeStyle(Theme.railDark.opacity(0.92)) : AnyShapeStyle(.background.secondary))
     }
 
     private func item(_ title: String, _ icon: String, _ page: AppModel.Page) -> some View {
         Button { model.page = page } label: { RailLabel(title: title, icon: icon, selected: model.page == page) }
             .buttonStyle(.plain)
+    }
+
+    /// "Ready · Local + Cloud": green when writing has a working model, amber when it needs setting up.
+    private var status: some View {
+        let writer = model.settings.model(for: .writing)
+        let ready = writer?.isReady == true
+        let local = writer.map { $0.agent != nil || $0.baseURL.contains("127.0.0.1") || $0.baseURL.contains("localhost") } ?? false
+        return SettingsLink {
+            HStack(spacing: 8) {
+                Circle().fill(ready ? Theme.ok : Theme.amber).frame(width: 9, height: 9)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(ready ? "Ready" : "Set up AI").font(.system(size: 12, weight: .semibold))
+                    Text(ready ? (local ? "Local + Cloud" : "Cloud") : "Settings → Models").font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .panel(radius: 10)
+        }
+        .buttonStyle(.plain)
+        .help(writer.map { "Writing with \($0.name)" } ?? "No writing model yet")
+        .padding(.bottom, 4)
     }
 
     /// A ring with the running jobs' progress; click for the list.
@@ -59,7 +88,7 @@ struct SideRail: View {
                 Text(running.isEmpty ? "Idle" : fraction.map { "\(Int($0 * 100))%" } ?? "\(running.count) job\(running.count == 1 ? "" : "s")")
                     .font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit()
             }
-            .frame(width: 60, height: 50)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -77,14 +106,19 @@ private struct RailLabel: View {
     @State private var hover = false
 
     var body: some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 16, weight: selected ? .semibold : .regular))
-            Text(title).font(.system(size: 10, weight: selected ? .semibold : .regular))
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 15, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Theme.amber : hover ? Color.primary : Color.secondary)
+                .frame(width: 22)
+            Text(title).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected || hover ? Color.primary : Color.primary.opacity(0.8))
+            Spacer(minLength: 0)
         }
-        .foregroundStyle(selected ? Theme.ember : hover ? Color.primary : Color.secondary)
-        .frame(width: 60, height: 50)
-        .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Theme.wash : hover ? Color.primary.opacity(0.05) : .clear))
-        .scaleEffect(hover && !selected ? 1.04 : 1)
+        .padding(.horizontal, 10).frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: 9).fill(selected
+            ? AnyShapeStyle(LinearGradient(colors: [Theme.ember.opacity(0.42), Theme.ember.opacity(0.22)], startPoint: .leading, endPoint: .trailing))
+            : AnyShapeStyle(Color.primary.opacity(hover ? 0.06 : 0))))
+        .scaleEffect(hover && !selected ? 1.02 : 1)
         .animation(Theme.quick, value: hover)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
@@ -158,22 +192,21 @@ private struct OpenVideoTile: View {
 
     var body: some View {
         let image = model.project.faceless?.shots.first.flatMap { model.thumbs.images[$0.id] }
-        VStack(spacing: 4) {
+        HStack(spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.15))
+                RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.15))
                 if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
                 else { Image(systemName: "film").foregroundStyle(.secondary) }
             }
-            .frame(width: 52, height: 34)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Theme.ember : .clear, lineWidth: 2))
-            Text(model.project.title).font(.system(size: 9, weight: selected ? .semibold : .regular))
-                .lineLimit(2).multilineTextAlignment(.center).frame(width: 62)
-                .foregroundStyle(selected ? Theme.ember : .secondary)
+            .frame(width: 48, height: 30)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Theme.amber : .clear, lineWidth: 1.5))
+            Text(model.project.title).font(.system(size: 11, weight: selected ? .semibold : .regular))
+                .lineLimit(2).foregroundStyle(selected ? Color.primary : .secondary)
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Theme.wash : hover ? Color.primary.opacity(0.05) : .clear))
-        .scaleEffect(hover && !selected ? 1.04 : 1)
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 9).fill(selected ? Theme.wash : hover ? Color.primary.opacity(0.06) : .clear))
         .animation(Theme.quick, value: hover)
         .onHover { hover = $0 }
     }

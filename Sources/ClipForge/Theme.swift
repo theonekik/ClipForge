@@ -1,18 +1,71 @@
 import SwiftUI
 
-/// ClipForge's look: warm "ember" accent on calm neutral surfaces, one strong
-/// colour moment per screen, and controls that answer the pointer (lift on
-/// hover, give on press).
+/// ClipForge Studio's look (the owner's reference, 2026-12-18): deep violet
+/// surfaces, an orange → magenta → violet accent like the icon's ring, amber
+/// highlights, and controls that answer the pointer (lift on hover, give on press).
 enum Theme {
-    static let ember = Color(red: 0.93, green: 0.36, blue: 0.24)
-    static let amber = Color(red: 0.98, green: 0.62, blue: 0.27)
+    /// The warm accent (name kept so older views don't change).
+    static let ember = Color(red: 1.00, green: 0.54, blue: 0.12)
+    static let amber = Color(red: 1.00, green: 0.69, blue: 0.13)
+    static let magenta = Color(red: 0.88, green: 0.25, blue: 0.78)
+    static let violet = Color(red: 0.48, green: 0.23, blue: 1.00)
+    static let lavender = Color(red: 0.66, green: 0.55, blue: 1.00)
     static let teal = Color(red: 0.16, green: 0.70, blue: 0.64)
+    static let ok = Color(red: 0.26, green: 0.80, blue: 0.42)
     static var emberGradient: LinearGradient {
-        LinearGradient(colors: [ember, amber], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient(colors: [ember, magenta, violet], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
     /// A soft wash of the accent for selected things.
-    static var wash: Color { ember.opacity(0.13) }
+    static var wash: Color { ember.opacity(0.16) }
     static let quick = Animation.spring(duration: 0.22, bounce: 0.25)
+
+    // Surfaces (dark: deep violet; light: the system's).
+    static let canvasDark = Color(red: 0.055, green: 0.035, blue: 0.11)
+    static let railDark = Color(red: 0.085, green: 0.055, blue: 0.16)
+    static let panelDark = Color(red: 0.13, green: 0.085, blue: 0.24)
+}
+
+/// The window's backdrop: deep violet with the reference's orange-violet glow top right.
+struct StudioBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        if scheme == .dark {
+            ZStack {
+                Theme.canvasDark
+                RadialGradient(colors: [Theme.magenta.opacity(0.28), Theme.violet.opacity(0.12), .clear],
+                               center: .topTrailing, startRadius: 0, endRadius: 620)
+                RadialGradient(colors: [Theme.ember.opacity(0.16), .clear], center: UnitPoint(x: 0.95, y: -0.05),
+                               startRadius: 0, endRadius: 260)
+            }
+            .ignoresSafeArea()
+        } else {
+            Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+        }
+    }
+}
+
+/// A card surface: violet panel with a faint border in dark mode.
+struct PanelBackground: ViewModifier {
+    var radius: CGFloat = 14
+    var highlighted = false
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        content.background {
+            RoundedRectangle(cornerRadius: radius)
+                .fill(highlighted
+                      ? AnyShapeStyle(LinearGradient(colors: [Theme.ember.opacity(0.55), Theme.ember.opacity(0.22)], startPoint: .top, endPoint: .bottom))
+                      : scheme == .dark ? AnyShapeStyle(Theme.panelDark.opacity(0.85)) : AnyShapeStyle(Color.primary.opacity(0.05)))
+                .overlay(RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(highlighted ? Theme.amber.opacity(0.9) : (scheme == .dark ? Theme.lavender.opacity(0.18) : Color.primary.opacity(0.08)),
+                                  lineWidth: highlighted ? 1.5 : 1))
+        }
+    }
+}
+
+extension View {
+    func panel(radius: CGFloat = 14, highlighted: Bool = false) -> some View {
+        modifier(PanelBackground(radius: radius, highlighted: highlighted))
+    }
 }
 
 /// The main action: ember gradient, glows a little on hover, dips on press.

@@ -11,6 +11,8 @@ struct NewVideoView: View {
     init(model: AppModel) {
         self.model = model
         _faceless = State(initialValue: model.newVideoLook != nil)
+        // Started from a Home card for one kind of video.
+        _chosen = State(initialValue: model.newVideoSkill.flatMap { model.skills.skill($0) })
     }
 
     var body: some View {
@@ -24,7 +26,7 @@ struct NewVideoView: View {
             }
         }
         .frame(width: 820, height: 640)
-        .onAppear { model.skillThumbnails.load(model.skills.skills, catalog: model.catalog) }
+        .onAppear { model.skillThumbnails.load(model.skills.skills, catalog: model.catalog); model.newVideoSkill = nil }
         .disabled(model.busyStatus != nil)
         .overlay {
             if let status = model.busyStatus {
@@ -432,6 +434,8 @@ struct FacelessForm: View {
                 look = picked
                 if case .ready(let id) = picked { r.look = id }
                 model.newVideoLook = nil
+            }
+            if let m = model.newVideoMinutes { r.minutes = m; model.newVideoMinutes = nil
             }
         }
     }

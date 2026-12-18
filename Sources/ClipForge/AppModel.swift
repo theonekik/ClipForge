@@ -23,8 +23,17 @@ final class AppModel {
     var newVideoLook: LookChoice?
 
     /// Opens New Video straight on the faceless form, with `look` already chosen.
-    func startVideo(in look: LookChoice) {
+    func startVideo(in look: LookChoice, minutes: Double? = nil) {
         newVideoLook = look
+        newVideoMinutes = minutes
+        showNewVideo = true
+    }
+    /// New Video opened on one kind of video (a skill id, e.g. talking-head, diagram).
+    var newVideoSkill: String?
+    /// Length picked on a Home Quick Start card.
+    var newVideoMinutes: Double?
+    func startVideo(skill id: String) {
+        newVideoSkill = id
         showNewVideo = true
     }
     /// Progress text while a new video is being created or graphics suggested.
@@ -64,7 +73,7 @@ final class AppModel {
     var showCleanup = false
     var showUsage = false
     /// Which page the side rail shows.
-    enum Page: Hashable { case home, video, styles }
+    enum Page: Hashable { case home, projects, video, styles }
     var page = Page.home
     var showLooks = false
 

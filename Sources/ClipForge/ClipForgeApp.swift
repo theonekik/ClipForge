@@ -7,10 +7,10 @@ import UniformTypeIdentifiers
 struct ClipForgeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
-    @AppStorage(Appearance.key) private var appearance = Appearance.system
+    @AppStorage(Appearance.key) private var appearance = Appearance.dark
 
     var body: some Scene {
-        Window("ClipForge", id: "main") {
+        Window("ClipForge Studio", id: "main") {
             ContentView(model: model)
                 .frame(minWidth: 1100, minHeight: 640)
                 .onAppear { appearance.apply() }
@@ -88,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// System, Light or Dark, set in Settings → General.
 enum Appearance: String, CaseIterable, Identifiable {
     case system, light, dark
-    static let key = "appearance"
+    static let key = "appearance.studio"  // new key in 0.7.0: dark is the default look
     var id: String { rawValue }
     var label: String { rawValue.capitalized }
     func apply() {

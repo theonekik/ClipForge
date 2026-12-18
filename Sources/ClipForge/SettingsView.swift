@@ -413,7 +413,7 @@ func optional(_ binding: Binding<String?>) -> Binding<String> {
 }
 
 struct GeneralSettings: View {
-    @AppStorage(Appearance.key) private var appearance = Appearance.system
+    @AppStorage(Appearance.key) private var appearance = Appearance.dark
 
     var body: some View {
         Form {
