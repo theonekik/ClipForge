@@ -58,7 +58,8 @@ struct LookGallery: View {
                 .help("Add a style skill (a .zip or folder with a SKILL.md) to the gallery")
             }
             .padding(.horizontal, 12).frame(height: 34)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.1)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.panelDark.opacity(0.7)))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.lavender.opacity(0.18)))
             .padding(.horizontal, 16).padding(.top, 14)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -66,8 +67,9 @@ struct LookGallery: View {
                         Button { category = c } label: {
                             Text(c).font(.system(size: 12, weight: category == c ? .semibold : .regular))
                                 .foregroundStyle(category == c ? .white : .primary)
-                                .padding(.horizontal, 11).frame(height: 26)
-                                .background(Capsule().fill(category == c ? AnyShapeStyle(Theme.emberGradient) : AnyShapeStyle(Color.secondary.opacity(0.09))))
+                                .padding(.horizontal, 14).frame(height: 30)
+                                .background(Capsule().fill(category == c ? AnyShapeStyle(Theme.orangeFill) : AnyShapeStyle(Theme.panelDark.opacity(0.7))))
+                                .overlay(Capsule().strokeBorder(category == c ? .clear : Theme.lavender.opacity(0.18)))
                         }
                         .buttonStyle(.card)
                     }
@@ -77,7 +79,7 @@ struct LookGallery: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if category == "All" || category == "Ready", !shownReady.isEmpty {
-                        SectionHeader(title: "Ready now", detail: "Makes a video in minutes")
+                        SectionHeader(title: "Popular Styles", detail: "Ready now: makes a video in minutes")
                         LazyVGrid(columns: columns, spacing: 16) {
                             ForEach(shownReady) { look in
                                 Button { choice = .ready(look.id) } label: {

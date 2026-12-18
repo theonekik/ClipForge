@@ -134,7 +134,8 @@ struct StylesPage: View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Styles").font(.system(size: 28, weight: .bold))
+                    Label { Text("Styles") } icon: { Image(systemName: "paintpalette.fill").foregroundStyle(Theme.lavender) }
+                        .font(.system(size: 28, weight: .bold))
                     Text("Ready looks make a video in minutes. Studio styles are built once on your Mac, then ready for every video.")
                         .foregroundStyle(.secondary)
                 }

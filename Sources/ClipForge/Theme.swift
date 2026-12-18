@@ -15,6 +15,10 @@ enum Theme {
     static var emberGradient: LinearGradient {
         LinearGradient(colors: [ember, magenta, violet], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
+    /// The reference's solid orange for main buttons and the chosen chip.
+    static var orangeFill: LinearGradient {
+        LinearGradient(colors: [Color(red: 1.0, green: 0.55, blue: 0.20), Color(red: 0.96, green: 0.40, blue: 0.10)], startPoint: .top, endPoint: .bottom)
+    }
     /// A soft wash of the accent for selected things.
     static var wash: Color { ember.opacity(0.16) }
     static let quick = Animation.spring(duration: 0.22, bounce: 0.25)
@@ -109,7 +113,7 @@ struct PrimaryButtonStyle: ButtonStyle {
                 .font(.system(size: large ? 14 : 13, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, large ? 18 : 14).frame(minHeight: large ? 36 : 28)
-                .background(RoundedRectangle(cornerRadius: large ? 10 : 8).fill(Theme.emberGradient))
+                .background(RoundedRectangle(cornerRadius: large ? 10 : 8).fill(Theme.orangeFill))
                 .overlay(RoundedRectangle(cornerRadius: large ? 10 : 8).fill(.white.opacity(hover && enabled ? 0.12 : 0)))
                 .shadow(color: Theme.ember.opacity(hover && enabled ? 0.45 : 0.18), radius: hover ? 10 : 4, y: hover ? 4 : 2)
                 .scaleEffect(configuration.isPressed ? 0.96 : 1)
