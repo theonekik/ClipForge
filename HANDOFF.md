@@ -148,7 +148,7 @@ App icon redrawn from the owner's reference ("Glossy ClipForge Studio Icon"): ar
 
 New videos default to 1 minute (`FacelessRequest.minutes`, `ChannelPreset.minutes`, CLI `--minutes` defaults). A saved channel preset still at 9 minutes is moved to 1 once (`AppSettings.defaultsVersion` = 1), so a later deliberate 9 is kept.
 
-## 7a. NEXT: interface restyle to the owner's reference (planned, NOT yet approved)
+## 7a. Interface restyle to the owner's reference (APPROVED 2026-12-18 with rename to "ClipForge Studio"; in progress)
 
 Reference images: [docs/design/reference-dashboard.png](docs/design/reference-dashboard.png) (whole-app look) and [docs/design/reference-icon.png](docs/design/reference-icon.png) (icon, already done in 0.6.1). The owner asked on 2026-12-18 how feasible it is; the answer was "very doable, a few hours, two steps". **Before starting, get the owner's answers to the open questions below.**
 
