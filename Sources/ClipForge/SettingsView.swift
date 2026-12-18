@@ -200,60 +200,65 @@ struct ModelEditor: View {
 
     var body: some View {
         Section {
-            Toggle("On", isOn: $profile.enabled)
-            TextField("Name", text: $profile.name)
-            Picker("API", selection: $profile.kind) {
-                ForEach(ModelProfile.Kind.allCases, id: \.self) { Text($0.label).tag($0) }
+            // The key, only until it's saved (or found in the environment).
+            if profile.needsKey, profile.apiKey == nil {
+                KeyField(account: profile.keychainAccount, env: $profile.keyEnv, onChange: { keyVersion += 1 }, showEnv: false)
             }
-            TextField("Server", text: $profile.baseURL)
-            HStack {
-                TextField("Model", text: $profile.model)
-                Menu {
-                    if available.isEmpty {
-                        Text(listStatus.isEmpty ? (offered.isEmpty ? "No list yet" : "No vision models listed") : listStatus)
-                    }
-                    ForEach(groupedModels, id: \.0) { group, ids in
-                        Section(group) {
-                            ForEach(ids, id: \.self) { id in
-                                Button {
-                                    choose(id)
-                                } label: {
-                                    if id == profile.model { Label(id, systemImage: "checkmark") } else { Text(id) }
-                                }
-                            }
-                        }
-                    }
-                    Divider()
-                    Toggle("Vision Models Only", isOn: $visionOnly)
-                    Button("Refresh List") { Task { await loadModels() } }
-                } label: {
-                    Text(available.isEmpty ? "Choose" : "\(available.count) \(visionOnly ? "vision " : "")models")
+            Picker("Model", selection: Binding(get: { profile.model }, set: { choose($0) })) {
+                if !available.contains(profile.model) {
+                    Text(profile.model.isEmpty ? "Choose a model" : profile.model).tag(profile.model)
                 }
-                .fixedSize()
+                ForEach(groupedModels, id: \.0) { group, ids in
+                    Section(group) {
+                        ForEach(ids, id: \.self) { id in Text(id).tag(id) }
+                    }
+                }
             }
-            if !listStatus.isEmpty, available.isEmpty {
+            .disabled(available.isEmpty && profile.model.isEmpty)
+            if !listStatus.isEmpty {
                 Text(listStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
-            Toggle("Accepts images (vision)", isOn: $profile.vision)
-            Toggle("Needs an API key", isOn: $profile.needsKey)
-            if profile.needsKey {
-                KeyField(account: profile.keychainAccount, env: $profile.keyEnv, onChange: {})
+            DisclosureGroup("Advanced") {
+                Toggle("Vision models only in the list", isOn: $visionOnly)
+                TextField("Name", text: $profile.name)
+                Picker("API", selection: $profile.kind) {
+                    ForEach(ModelProfile.Kind.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                TextField("Server", text: $profile.baseURL)
+                TextField("Model ID", text: $profile.model)
+                Toggle("Accepts images (vision)", isOn: $profile.vision)
+                Toggle("Needs an API key", isOn: $profile.needsKey)
+                if profile.needsKey {
+                    KeyField(account: profile.keychainAccount, env: $profile.keyEnv, onChange: { keyVersion += 1 })
+                }
+                HStack {
+                    Button("Test") { Task { await test() } }
+                    Button("Reload Models") { Task { await loadModels() } }
+                    Text(testStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Spacer()
+                    Button("Delete", role: .destructive, action: onDelete).buttonStyle(.borderless)
+                }
             }
-            HStack {
-                Button("Test") { Task { await test() } }
-                Text(testStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                Spacer()
-                Button("Delete", role: .destructive, action: onDelete).buttonStyle(.borderless)
-            }
-            .task(id: profile.baseURL + (profile.isReady ? "+" : "")) { if profile.isReady { await loadModels() } }
+            .task(id: "\(profile.baseURL)|\(profile.isReady)|\(keyVersion)") { if profile.isReady { await loadModels() } }
         } header: {
             HStack {
-                Text(profile.name)
-                if profile.vision { Text("vision").font(.caption).foregroundStyle(.secondary) }
-                Spacer()
                 Circle().fill(profile.isReady ? Color.green : Color.secondary.opacity(0.4)).frame(width: 7, height: 7)
+                Text(providerName)
+                Spacer()
+                Toggle("On", isOn: $profile.enabled).labelsHidden().toggleStyle(.switch).controlSize(.mini)
             }
         }
+    }
+
+    @State private var keyVersion = 0
+
+    /// "NVIDIA", "OpenRouter"… from the server, else the profile's name.
+    private var providerName: String {
+        let host = URL(string: profile.baseURL)?.host ?? ""
+        for (k, v) in [("nvidia", "NVIDIA"), ("openrouter", "OpenRouter"), ("googleapis", "Google Gemini"),
+                       ("anthropic", "Anthropic"), ("openai.com", "OpenAI")] where host.contains(k) { return v }
+        if host == "127.0.0.1" || host == "localhost" { return profile.name }
+        return profile.name
     }
 
     @State private var offered: [ModelClient.Offered] = []
@@ -318,6 +323,7 @@ struct KeyField: View {
     let account: String
     @Binding var env: String?
     var onChange: () -> Void
+    var showEnv = true
     @State private var key = ""
     @State private var stored = false
 
@@ -336,8 +342,10 @@ struct KeyField: View {
             }
         }
         .onAppear { stored = Secrets.isStoredInKeychain(account) }
-        TextField("Or environment variable", text: optional($env), prompt: Text("e.g. GEMINI_API_KEY"))
-            .font(.callout)
+        if showEnv {
+            TextField("Or environment variable", text: optional($env), prompt: Text("e.g. GEMINI_API_KEY"))
+                .font(.callout)
+        }
     }
 
     private var envPrompt: String {
