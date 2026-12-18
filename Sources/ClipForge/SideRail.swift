@@ -35,7 +35,7 @@ struct SideRail: View {
         .padding(.vertical, 16).padding(.horizontal, 12)
         .animation(Theme.quick, value: model.package != nil)
         .frame(width: 184)
-        .background(scheme == .dark ? AnyShapeStyle(Theme.railDark.opacity(0.92)) : AnyShapeStyle(.background.secondary))
+        .background(scheme == .dark ? AnyShapeStyle(Theme.railDark.opacity(0.92)) : AnyShapeStyle(Theme.railLight))
     }
 
     private func item(_ title: String, _ icon: String, _ page: AppModel.Page) -> some View {

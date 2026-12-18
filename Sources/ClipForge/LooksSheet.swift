@@ -58,8 +58,8 @@ struct LookGallery: View {
                 .help("Add a style skill (a .zip or folder with a SKILL.md) to the gallery")
             }
             .padding(.horizontal, 12).frame(height: 34)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.panelDark.opacity(0.7)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.lavender.opacity(0.18)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.panelFill))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
             .padding(.horizontal, 16).padding(.top, 14)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -68,8 +68,8 @@ struct LookGallery: View {
                             Text(c).font(.system(size: 12, weight: category == c ? .semibold : .regular))
                                 .foregroundStyle(category == c ? .white : .primary)
                                 .padding(.horizontal, 14).frame(height: 30)
-                                .background(Capsule().fill(category == c ? AnyShapeStyle(Theme.orangeFill) : AnyShapeStyle(Theme.panelDark.opacity(0.7))))
-                                .overlay(Capsule().strokeBorder(category == c ? .clear : Theme.lavender.opacity(0.18)))
+                                .background(Capsule().fill(category == c ? AnyShapeStyle(Theme.orangeFill) : AnyShapeStyle(Theme.panelFill)))
+                                .overlay(Capsule().strokeBorder(category == c ? .clear : Theme.border))
                         }
                         .buttonStyle(.card)
                     }

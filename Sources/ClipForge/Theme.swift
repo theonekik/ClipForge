@@ -9,7 +9,7 @@ enum Theme {
     static let amber = Color(red: 1.00, green: 0.69, blue: 0.13)
     static let magenta = Color(red: 0.88, green: 0.25, blue: 0.78)
     static let violet = Color(red: 0.48, green: 0.23, blue: 1.00)
-    static let lavender = Color(red: 0.66, green: 0.55, blue: 1.00)
+    static let lavender = adaptive(light: Color(red: 0.42, green: 0.22, blue: 0.86), dark: Color(red: 0.66, green: 0.55, blue: 1.00))
     static let teal = Color(red: 0.16, green: 0.70, blue: 0.64)
     static let ok = Color(red: 0.26, green: 0.80, blue: 0.42)
     static var emberGradient: LinearGradient {
@@ -27,6 +27,18 @@ enum Theme {
     static let canvasDark = Color(red: 0.055, green: 0.035, blue: 0.11)
     static let railDark = Color(red: 0.085, green: 0.055, blue: 0.16)
     static let panelDark = Color(red: 0.13, green: 0.085, blue: 0.24)
+    /// Light-mode surfaces: soft lavender page, white panels.
+    static let canvasLight = Color(red: 0.965, green: 0.95, blue: 1.0)
+    static let railLight = Color(red: 0.93, green: 0.91, blue: 0.99)
+    /// A colour that follows light and dark mode.
+    static func adaptive(light: Color, dark: Color) -> Color {
+        Color(nsColor: NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(dark) : NSColor(light)
+        })
+    }
+    /// Panel and chip fill in either mode.
+    static let panelFill = adaptive(light: .white.opacity(0.85), dark: panelDark.opacity(0.75))
+    static let border = adaptive(light: Color(red: 0.48, green: 0.23, blue: 1.0).opacity(0.18), dark: Color(red: 0.66, green: 0.55, blue: 1.0).opacity(0.18))
     /// Behind the video player.
     static let stageDark = Color(red: 0.035, green: 0.02, blue: 0.08)
 }
@@ -45,7 +57,14 @@ struct StudioBackdrop: View {
             }
             .ignoresSafeArea()
         } else {
-            Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+            ZStack {
+                Theme.canvasLight
+                RadialGradient(colors: [Theme.magenta.opacity(0.13), Theme.violet.opacity(0.06), .clear],
+                               center: .topTrailing, startRadius: 0, endRadius: 620)
+                RadialGradient(colors: [Theme.ember.opacity(0.12), .clear], center: UnitPoint(x: 0.95, y: -0.05),
+                               startRadius: 0, endRadius: 260)
+            }
+            .ignoresSafeArea()
         }
     }
 }
@@ -66,7 +85,7 @@ struct StudioSplit<Sidebar: View, Detail: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: width).frame(maxHeight: .infinity)
-                .background(scheme == .dark ? AnyShapeStyle(Theme.railDark.opacity(0.55)) : AnyShapeStyle(.background.secondary))
+                .background(scheme == .dark ? AnyShapeStyle(Theme.railDark.opacity(0.55)) : AnyShapeStyle(Theme.railLight.opacity(0.7)))
             Divider().opacity(0.4)
             detail.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -83,9 +102,9 @@ struct PanelBackground: ViewModifier {
             RoundedRectangle(cornerRadius: radius)
                 .fill(highlighted
                       ? AnyShapeStyle(LinearGradient(colors: [Theme.ember.opacity(0.55), Theme.ember.opacity(0.22)], startPoint: .top, endPoint: .bottom))
-                      : scheme == .dark ? AnyShapeStyle(Theme.panelDark.opacity(0.85)) : AnyShapeStyle(Color.primary.opacity(0.05)))
+                      : AnyShapeStyle(Theme.panelFill))
                 .overlay(RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(highlighted ? Theme.amber.opacity(0.9) : (scheme == .dark ? Theme.lavender.opacity(0.18) : Color.primary.opacity(0.08)),
+                    .strokeBorder(highlighted ? Theme.amber.opacity(0.9) : Theme.border,
                                   lineWidth: highlighted ? 1.5 : 1))
         }
     }

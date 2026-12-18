@@ -8,6 +8,7 @@ import SwiftUI
 struct HomeView: View {
     @Bindable var model: AppModel
     var allProjects = false
+    @Environment(\.colorScheme) private var scheme
     @State private var items: [LibraryView.Item] = []
     @State private var toTrash: LibraryView.Item?
 
@@ -58,7 +59,7 @@ struct HomeView: View {
                 (Text("ClipForge ").foregroundStyle(.primary) + Text("Studio").foregroundStyle(Theme.ember))
                     .font(.system(size: 42, weight: .bold))
                 Text("Create explainer, talking head and animated videos — fast and easy.")
-                    .font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.lavender)
+                    .font(.system(size: 17, weight: .medium)).foregroundStyle(scheme == .dark ? Theme.lavender : Theme.violet)
             }
             Spacer(minLength: 0)
         }
@@ -106,7 +107,7 @@ struct HomeView: View {
                     VStack(spacing: 10) {
                         Image(systemName: s.icon).font(.system(size: 36, weight: .regular))
                             .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(i == 0 ? AnyShapeStyle(Theme.ember) : AnyShapeStyle(Theme.lavender))
+                            .foregroundStyle(i == 0 ? AnyShapeStyle(Theme.ember) : AnyShapeStyle(scheme == .dark ? Theme.lavender : Theme.violet))
                             .frame(height: 46)
                         Text(s.title).font(.system(size: 15, weight: .bold)).foregroundStyle(.primary)
                         Text(s.text).font(.system(size: 12)).foregroundStyle(.primary.opacity(0.75))
@@ -115,10 +116,11 @@ struct HomeView: View {
                     .padding(.horizontal, 12).padding(.vertical, 22)
                     .frame(maxWidth: .infinity, minHeight: 170)
                     .background(RoundedRectangle(cornerRadius: 14).fill(LinearGradient(
-                        colors: i == 0 ? [Theme.ember.opacity(0.55), Color(red: 0.42, green: 0.16, blue: 0.10).opacity(0.85)]
-                                       : [Theme.violet.opacity(0.38), Theme.panelDark.opacity(0.9)],
+                        colors: i == 0 ? (scheme == .dark ? [Theme.ember.opacity(0.55), Color(red: 0.42, green: 0.16, blue: 0.10).opacity(0.85)]
+                                                         : [Theme.ember.opacity(0.22), Theme.amber.opacity(0.10)])
+                                       : [Theme.violet.opacity(scheme == .dark ? 0.38 : 0.12), Theme.panelFill],
                         startPoint: .top, endPoint: .bottom)))
-                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(i == 0 ? Theme.amber.opacity(0.9) : Theme.lavender.opacity(0.22), lineWidth: i == 0 ? 1.5 : 1))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(i == 0 ? Theme.amber.opacity(0.9) : Theme.border, lineWidth: i == 0 ? 1.5 : 1))
                     .shadow(color: i == 0 ? Theme.ember.opacity(0.35) : .clear, radius: 14)
                     .contentShape(Rectangle())
                 }
@@ -160,7 +162,7 @@ struct HomeView: View {
                                         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
                                         .foregroundStyle(.white).padding(8)
                                 }
-                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.lavender.opacity(0.18)))
+                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border))
                         }
                         .buttonStyle(.card)
                         .help("New \(clock(q.minutes * 60)) video in \(q.name)")

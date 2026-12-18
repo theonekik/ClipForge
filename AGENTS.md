@@ -27,7 +27,8 @@ After any change, adding or removing: build, `swift test`, launch the app on the
 
 - Visual first: pictures, previews and short labels, not walls of text.
 - Premium look in ClipForge's own style: use `Theme.swift` (ember palette, `.primary`, `.primaryLarge`, `.soft`, `.card`) with hover and press feedback. Take feature ideas from other apps, never their branding or layout wholesale.
-- macOS native: SwiftUI, system fonts, light and dark mode.
+- macOS native: SwiftUI, system fonts.
+- **Every design change must work in BOTH light and dark mode** (owner's rule, 2026-12-18). Use the adaptive colours in `Theme.swift` (`panelFill`, `border`, `lavender`, `StudioBackdrop`, `.panel()`, `.studioSurface()`), never a dark-only or light-only colour for text or surfaces, and screenshot both modes (Settings → General → Appearance, or `defaults write app.clipforge.ClipForge appearance.studio light|dark` while the app is quit; put it back to the owner's choice, dark, afterwards).
 
 ## Cost and safety
 

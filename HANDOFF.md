@@ -201,6 +201,9 @@ Skipped on purpose: Editor V3 (needs paid Higgsfield credits), ACE-Step original
 
 ## 8. How to check your work (the owner's standing rule)
 
+**Design rule:** every visual change must look right in both light and dark mode (see AGENTS.md, Design). Light mode: soft lavender page, white panels, violet accents; dark: deep violet. Both checked for Home and Styles in 0.6.3.
+
+
 > "You should still check for the overall app stability when implementing or removing anything."
 
 After every change:
