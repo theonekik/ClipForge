@@ -1,6 +1,6 @@
 # ClipForge handoff
 
-Everything another coding agent (Codex, Antigravity, Claude Code, anyone) needs to continue ClipForge development. Last updated 2026-12-18 at **v0.6.1 (in progress, not yet tested or tagged)** (branch `faceless/redesign`).
+Everything another coding agent (Codex, Antigravity, Claude Code, anyone) needs to continue ClipForge development. Last updated 2026-12-18 at **v0.6.2** (ClipForge Studio restyle) (branch `faceless/redesign`).
 
 Read this file, then [AGENTS.md](AGENTS.md) for the working rules. The rules are not optional: several of them exist because of bugs the owner hit.
 
@@ -138,7 +138,7 @@ Known issues and notes:
 - The checks (render both shapes, near-empty-frame check, poster) are unchanged and builder-neutral.
 - Test hooks: `CLIPFORGE_STUDIO_BUILDER=antigravity[@model]` picks the builder; `CLIPFORGE_STUDIO_ONLY=1` tries only that one. CLI: `studio-builders` (prints the order), `studio-look … [--model m]`, `studio-improve`.
 
-**Still to verify (testing was held to the end on 2026-12-18):** build one Studio look with each builder (Chalkboard was the planned test style): Claude Code, Antigravity, NVIDIA step-5 API; the Settings picker lists the agents and their models; the Looks sheet footnote and "X builds the look" text show the right builder; `swift test`; then install, tag v0.6.1 and push.
+**Test result 2026-12-18:** order verified with `studio-builders`. A real Chalkboard build with NVIDIA `stepfun-ai/step-5-preview` alone hit the 900 s limit ("took too long"): step-5 is too slow to write a whole look in one reply; in normal use the next builder takes over. Recommend Qwen4/Kimi on NVIDIA as the API builder, or Antigravity. **Still to verify:** build one Studio look with each builder (Chalkboard was the planned test style): Claude Code, Antigravity, NVIDIA step-5 API; the Settings picker lists the agents and their models; the Looks sheet footnote and "X builds the look" text show the right builder; `swift test`; then install, tag v0.6.1 and push.
 
 ### New icon and DMG (0.6.1)
 
@@ -148,7 +148,11 @@ App icon redrawn from the owner's reference ("Glossy ClipForge Studio Icon"): ar
 
 New videos default to 1 minute (`FacelessRequest.minutes`, `ChannelPreset.minutes`, CLI `--minutes` defaults). A saved channel preset still at 9 minutes is moved to 1 once (`AppSettings.defaultsVersion` = 1), so a later deliberate 9 is kept.
 
-## 7a. Interface restyle to the owner's reference (APPROVED 2026-12-18 with rename to "ClipForge Studio"; in progress)
+## 7a. Interface restyle to the owner's reference (DONE in 0.6.2, with rename to "ClipForge Studio")
+
+Shipped: Theme.swift palette + `StudioBackdrop` + `.panel()`; labelled sidebar (Home, Projects page = HomeView(allProjects:), Styles, Templates/Create open New Video, AI status pill, Settings); new Home. Appearance setting key is now `appearance.studio`, default Dark. Bundle name/display name "ClipForge Studio"; bundle file stays /Applications/ClipForge.app and bundle id unchanged (Keychain trust). Not yet screenshot-checked: the faceless workspace stages, sheets and Settings in the new theme, and light mode; do that next.
+
+Original plan:
 
 Reference images: [docs/design/reference-dashboard.png](docs/design/reference-dashboard.png) (whole-app look) and [docs/design/reference-icon.png](docs/design/reference-icon.png) (icon, already done in 0.6.1). The owner asked on 2026-12-18 how feasible it is; the answer was "very doable, a few hours, two steps". **Before starting, get the owner's answers to the open questions below.**
 
@@ -239,7 +243,8 @@ rm -rf /Applications/ClipForge.app && ditto "$NEW_APP" /Applications/ClipForge.a
 
 | Version | What |
 |---|---|
-| 0.6.1 | (in progress) Studio builder fallback chain and picker; 1-minute default length |
+| 0.6.2 | ClipForge Studio restyle (violet theme, sidebar, new Home), renamed |
+| 0.6.1 | Studio builder fallback chain and picker; 1-minute default length |
 | 0.6.0 | Signed-in Claude Code, Codex and Antigravity as providers (no API key); shareable .dmg with every style and built look; Set Up Free Voice; new Macs use a signed-in app automatically |
 | 0.5.1 | Regression fixes: slow or busy models no longer stall writing, shot design, thumbnails or carousels; 45 s Shorts land on length; a pasted `# Title` isn't narrated |
 | 0.5.0 | Live carousel; scripts fit the chosen length with a proper ending; faster shoot-out (limits, streaming, top pitch to confirm, hook and content equal); writer fallback; New Video in This Style |
