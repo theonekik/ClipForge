@@ -84,16 +84,23 @@ public enum TalkingHead {
         }
         // A slow, busy or failing model (longer videos, reasoning models) must never lose the
         // import: after a time limit or an error, the built-in rules place the graphics.
-        do {
-            return try await ScriptShootout.limited(seconds: 150) {
-                try await modelBeats(for: project, skill: skill, model: model, speaker: speaker)
+        // The chosen model first, then faster models on the same key (slow reasoning models such
+        // as step-5 run out of time on longer clips), then the rules.
+        var tries: [(ModelProfile, Double)] = [(model, 90)]
+        for alt in await ScriptShootout.alternates(of: model, count: 2) { tries.append((alt, 75)) }
+        var last = ""
+        for (m, seconds) in tries {
+            do {
+                return try await ScriptShootout.limited(seconds: seconds) {
+                    try await modelBeats(for: project, skill: skill, model: m, speaker: speaker)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                last = "\(m.name): \(error)"
             }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            return (heuristicBeats(footage, speaker: speaker), false,
-                    "\(model.name) couldn't plan the graphics (\(error)); used built-in rules.")
         }
+        return (heuristicBeats(footage, speaker: speaker), false, "Graphics placed by built-in rules (\(last)).")
     }
 
     static func modelBeats(for project: Project, skill: Skill?, model: ModelProfile,

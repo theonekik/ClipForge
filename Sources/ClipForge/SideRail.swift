@@ -13,11 +13,7 @@ struct SideRail: View {
             item("Home", "house", .home).keyboardShortcut("h", modifiers: [.command, .shift]).help("Home (⇧⌘H)")
             item("Projects", "folder", .projects).help("Every video you've made")
             item("Styles", "paintpalette", .styles).help("Every look and style")
-            Button { model.showNewVideo = true } label: { RailLabel(title: "Templates", icon: "square.grid.2x2", selected: false) }
-                .buttonStyle(.plain).help("Quick explainers and every kind of video")
-            Divider().padding(.vertical, 8).padding(.horizontal, 8)
-            Button { model.showNewVideo = true } label: { RailLabel(title: "Create", icon: "plus", selected: false) }
-                .buttonStyle(.plain).help("Start a new video (⌘N)")
+            // Templates and Create are hidden for now (Kiran, 2026-12-18): Home's cards and ⌘N start videos.
             // The video you have open, as a picture, so you can jump back to it.
             if model.package != nil {
                 Divider().padding(.vertical, 8).padding(.horizontal, 8)
@@ -31,6 +27,8 @@ struct SideRail: View {
             status
             SettingsLink { RailLabel(title: "Settings", icon: "gearshape", selected: false) }
                 .buttonStyle(.plain)
+            Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
+                .font(.system(size: 10)).foregroundStyle(.secondary).padding(.leading, 10).padding(.top, 2)
         }
         .padding(.vertical, 16).padding(.horizontal, 12)
         .animation(Theme.quick, value: model.package != nil)

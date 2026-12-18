@@ -16,6 +16,20 @@ struct ContentView: View {
             page
         }
         .studioSurface()
+        .overlay(alignment: .bottom) {
+            if let n = model.notice {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle").foregroundStyle(Theme.lavender)
+                    Text(n).font(.callout).lineLimit(2)
+                    Button { model.notice = nil } label: { Image(systemName: "xmark").font(.caption.weight(.bold)) }.buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule()).overlay(Capsule().strokeBorder(Theme.border))
+                .padding(.bottom, 18)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(Theme.quick, value: model.notice)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .navigationTitle(model.page != .video || model.package == nil ? "ClipForge Studio" : model.project.title)
         .navigationSubtitle(model.page != .video || model.package == nil ? "" : subtitle)

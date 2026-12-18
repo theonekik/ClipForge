@@ -183,15 +183,16 @@ struct LookGallery: View {
     private func reload() { styles = Studio.styles(); hiddenCount = StyleLibrary.hidden().count }
 
     private var readyLooks: [Look] { model.looks?.looks ?? [] }
-    private var categories: [String] { Array(Set(styles.map(\.category))).sorted() }
+    private var categories: [String] { Array(Set(styles.filter { $0.poster != nil }.map(\.category))).sorted() }
 
     private var shownReady: [Look] {
-        readyLooks.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.summary.localizedCaseInsensitiveContains(search) }
+        // Only styles with a preview picture are shown (Kiran, 2026-12-18).
+        readyLooks.filter { model.looks?.poster($0.id) != nil }.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.summary.localizedCaseInsensitiveContains(search) }
     }
 
     private var shownStyles: [Studio.Style] {
         styles.filter { s in
-            (category == "All" || s.category == category)
+            s.poster != nil && (category == "All" || s.category == category)
                 && (search.isEmpty || s.name.localizedCaseInsensitiveContains(search) || s.summary.localizedCaseInsensitiveContains(search)
                     || s.category.localizedCaseInsensitiveContains(search))
         }

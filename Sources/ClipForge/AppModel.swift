@@ -19,6 +19,10 @@ final class AppModel {
     var selectedBeat: Beat.ID?
     var playback: Playback?
     var showNewVideo = false
+    /// A small message that fades on its own (not an alert).
+    var notice: String? {
+        didSet { if let n = notice { Task { try? await Task.sleep(for: .seconds(8)); if notice == n { notice = nil } } } }
+    }
     /// A style picked on the Styles page to start a new video in.
     var newVideoLook: LookChoice?
 
@@ -264,7 +268,7 @@ final class AppModel {
             try pkg.save(project)
             adopt(pkg, project)
             showNewVideo = false
-            if let note = suggestNote { errorMessage = note }
+            if let note = suggestNote { notice = note }
         } catch {
             try? FileManager.default.removeItem(at: pkg.url)
             // Close the sheet so the message is seen (an alert behind a sheet never shows).

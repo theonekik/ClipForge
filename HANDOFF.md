@@ -1,6 +1,6 @@
 # ClipForge handoff
 
-Everything another coding agent (Codex, Antigravity, Claude Code, anyone) needs to continue ClipForge development. Last updated 2026-12-18 at **v0.6.4** (branch `faceless/redesign`).
+Everything another coding agent (Codex, Antigravity, Claude Code, anyone) needs to continue ClipForge development. Last updated 2026-12-18 at **v0.6.5** (branch `faceless/redesign`).
 
 Read this file, then [AGENTS.md](AGENTS.md) for the working rules. The rules are not optional: several of them exist because of bugs the owner hit.
 
@@ -143,7 +143,7 @@ Known issues and notes:
 
 ### New icon and DMG (0.6.1)
 
-App icon redrawn from the owner's reference ("Glossy ClipForge Studio Icon"): artwork only (no text) on deep violet, in `Support/AppIcon.icon/Assets/artwork.png`; `swift scripts/make-icon.swift <reference.png> <out.png>` recreates it. `make-dmg.sh` now leaves out unfinished looks (no `poster.png`). `build/ClipForge-0.6.4.dmg` (every style package + finished looks) made on 2026-12-18 and copied to `~/Desktop` (replaces older ones). Rebuild with `./scripts/make-dmg.sh`. Installed in /Applications.
+App icon redrawn from the owner's reference ("Glossy ClipForge Studio Icon"): artwork only (no text) on deep violet, in `Support/AppIcon.icon/Assets/artwork.png`; `swift scripts/make-icon.swift <reference.png> <out.png>` recreates it. `make-dmg.sh` now leaves out unfinished looks (no `poster.png`). `build/ClipForge-0.6.5.dmg` (every style package + finished looks) made on 2026-12-18 and copied to `~/Desktop` (replaces older ones). Rebuild with `./scripts/make-dmg.sh`. Installed in /Applications.
 
 ### 1-minute default (0.6.1)
 
@@ -255,6 +255,7 @@ rm -rf /Applications/ClipForge.app && ditto "$NEW_APP" /Applications/ClipForge.a
 
 | Version | What |
 |---|---|
+| 0.6.5 | Version shown under Settings in the sidebar; Templates and Create hidden from the sidebar for now; styles without a preview hidden; talking-head graphics: chosen model 90 s, then 2 faster models on the same key, then rules, reported as a fading notice (`AppModel.notice`) instead of an alert |
 | 0.6.4 | Talking-head import of 1 min+ clips fixed: graphics planning has a 150 s limit and falls back to built-in rules instead of failing; import errors close the sheet so the message shows |
 | 0.6.3 | Styles page and Settings tab bar to the inner-pages reference |
 | 0.6.2 | ClipForge Studio restyle (violet theme, sidebar, new Home), renamed |
