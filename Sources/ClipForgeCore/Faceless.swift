@@ -42,6 +42,8 @@ public struct SoundSettings: Codable, Hashable, Sendable {
     /// Music level under the voice, in dB relative to the voice.
     public var musicLevel: Double = -18
     public var effects: Bool = true
+    /// How effects are placed; nil keeps the look's own cut and chapter sounds.
+    public var design: SoundDesign?
     /// Integrated loudness target of the master (YouTube and Shorts: −14 LUFS).
     public var loudness: Double = -14
     public init(music: String? = nil, musicLevel: Double = -18, effects: Bool = true, loudness: Double = -14) {

@@ -82,7 +82,12 @@ public final class FacelessExporter {
         // other cores while the pages draw.
         let startMix = { (events: [AudioMixer.Cue]) -> Task<URL, Error> in
             var cues = events
-            if plan.sound.effects {
+            if plan.sound.effects, let design = plan.sound.design {
+                let chapters = plan.shotsByChapter.dropFirst().compactMap { $0.lowerBound < timings.count ? timings[$0.lowerBound].start : nil }
+                // The page's own cues stay; the designer adds cuts and chapters.
+                cues += SoundDesigner.cues(design, cuts: timings.dropFirst().map(\.start), chapters: chapters,
+                                           duration: plan.duration, lookCut: look.cutSound)
+            } else if plan.sound.effects {
                 if let cut = look.cutSound {
                     for t in timings.dropFirst() { cues.append(.init(time: t.start, sound: cut, gain: -16)) }
                 }

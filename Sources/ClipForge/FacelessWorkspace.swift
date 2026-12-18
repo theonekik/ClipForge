@@ -602,8 +602,21 @@ struct SoundPanel: View {
                         Text("Level")
                     }
                 }
-                Toggle("Sound effects", isOn: Binding(get: { model.project.faceless?.sound.effects ?? true },
-                                                      set: { model.project.faceless?.sound.effects = $0 }))
+            }
+            Section("Sound design") {
+                Picker("Effects", selection: Binding(
+                    get: { model.project.faceless?.sound.effects == false ? "off" : model.project.faceless?.sound.design?.rawValue ?? "look" },
+                    set: { v in
+                        model.project.faceless?.sound.effects = v != "off"
+                        model.project.faceless?.sound.design = SoundDesign(rawValue: v)
+                    })) {
+                    Text("Off").tag("off")
+                    Text("The look's own").tag("look")
+                    ForEach(SoundDesign.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+                if let d = model.project.faceless?.sound.design, model.project.faceless?.sound.effects != false {
+                    Text(d.detail).font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .formStyle(.grouped)

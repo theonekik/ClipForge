@@ -9,16 +9,24 @@ struct SideRail: View {
     var body: some View {
         VStack(spacing: 6) {
             item("Home", "house", .home).keyboardShortcut("h", modifiers: [.command, .shift]).help("Home (⇧⌘H)")
-            item("Video", "play.rectangle", .video).disabled(model.package == nil).opacity(model.package == nil ? 0.35 : 1)
             item("Styles", "paintpalette", .styles).help("Every look and style")
             Button { model.showNewVideo = true } label: { RailLabel(title: "New", icon: "plus", selected: false) }
                 .buttonStyle(.plain).help("Start a new video (⌘N)")
+            // The video you have open, as a picture, so you can jump back to it.
+            if model.package != nil {
+                Divider().frame(width: 40).padding(.vertical, 4)
+                Button { model.page = .video } label: { OpenVideoTile(model: model, selected: model.page == .video) }
+                    .buttonStyle(.plain)
+                    .help("Back to “\(model.project.title)”")
+                    .transition(.scale.combined(with: .opacity))
+            }
             Spacer()
             activity
             SettingsLink { RailLabel(title: "Settings", icon: "gearshape", selected: false) }
                 .buttonStyle(.plain)
         }
         .padding(.vertical, 12)
+        .animation(Theme.quick, value: model.package != nil)
         .frame(width: 72)
         .background(.background.secondary)
     }
@@ -129,5 +137,34 @@ struct StylesPage: View {
         case .studio(let s): model.makeStudioLook(s, useIt: true)
         }
         model.page = .video
+    }
+}
+
+/// The open video in the rail: its first picture and a short title.
+private struct OpenVideoTile: View {
+    @Bindable var model: AppModel
+    let selected: Bool
+    @State private var hover = false
+
+    var body: some View {
+        let image = model.project.faceless?.shots.first.flatMap { model.thumbs.images[$0.id] }
+        VStack(spacing: 4) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.15))
+                if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
+                else { Image(systemName: "film").foregroundStyle(.secondary) }
+            }
+            .frame(width: 52, height: 34)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Theme.ember : .clear, lineWidth: 2))
+            Text(model.project.title).font(.system(size: 9, weight: selected ? .semibold : .regular))
+                .lineLimit(2).multilineTextAlignment(.center).frame(width: 62)
+                .foregroundStyle(selected ? Theme.ember : .secondary)
+        }
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Theme.wash : hover ? Color.primary.opacity(0.05) : .clear))
+        .scaleEffect(hover && !selected ? 1.04 : 1)
+        .animation(Theme.quick, value: hover)
+        .onHover { hover = $0 }
     }
 }

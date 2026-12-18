@@ -16,7 +16,13 @@ public enum AudioMixer {
         public var sound: String
         /// Level in dB relative to the voice.
         public var gain: Double
-        public init(time: Double, sound: String, gain: Double = -10) { self.time = time; self.sound = sound; self.gain = gain }
+        /// -1 (left) to 1 (right); nil is centre.
+        public var pan: Double?
+        /// "end": the sound finishes at `time` (risers and swells lead into a hit).
+        public var align: String?
+        public init(time: Double, sound: String, gain: Double = -10, pan: Double? = nil, align: String? = nil) {
+            self.time = time; self.sound = sound; self.gain = gain; self.pan = pan; self.align = align
+        }
     }
 
     public struct Report: Sendable, CustomStringConvertible {
@@ -39,13 +45,17 @@ public enum AudioMixer {
         let voiceRef = voiceLoudness.isFinite ? voiceLoudness : -23
 
         // Sound effects, each set relative to the voice's loudness.
+        var made: [String: (sound: [Float], loudness: Double)] = [:]
         for cue in cues {
-            guard let sound = effect(cue.sound) else { continue }
-            let level = Float(pow(10, (voiceRef + cue.gain - effectLoudness(cue.sound)) / 20))
-            let start = Int(cue.time * sampleRate)
+            if made[cue.sound] == nil, let s = effect(cue.sound) { made[cue.sound] = (s, loudness(of: s)) }
+            guard let (sound, loud) = made[cue.sound] else { continue }
+            let level = Float(pow(10, (voiceRef + cue.gain - loud) / 20))
+            let pan = Float(max(-1, min(1, cue.pan ?? 0)))
+            let l = level * min(1, 1 - pan), r = level * min(1, 1 + pan)
+            let start = Int(cue.time * sampleRate) - (cue.align == "end" ? sound.count : 0)
             for i in 0..<sound.count where start + i >= 0 && start + i < frames {
-                mixed[0][start + i] += sound[i] * level
-                mixed[1][start + i] += sound[i] * level
+                mixed[0][start + i] += sound[i] * l
+                mixed[1][start + i] += sound[i] * r
             }
         }
 
@@ -253,12 +263,14 @@ public enum AudioMixer {
 
     // MARK: Sound effects
 
-    public static let effects = ["pop", "whoosh", "tick", "ding", "thump", "rise"]
+    public static let effects = ["pop", "whoosh", "tick", "ding", "thump", "rise", "riser", "impact", "boom", "subdrop",
+                                 "glitch", "swell", "shutter", "snap", "shimmer", "chime", "blip", "key", "paper", "flash"]
 
-    /// Approximate loudness of each effect at unit level, so cue gains are
+    /// Approximate loudness of an effect at unit level, so cue gains are
     /// relative to the voice.
-    static func effectLoudness(_ name: String) -> Double {
-        guard let s = effect(name) else { return 0 }
+    static func effectLoudness(_ name: String) -> Double { effect(name).map(loudness(of:)) ?? 0 }
+
+    static func loudness(of s: [Float]) -> Double {
         let padded = s + [Float](repeating: 0, count: max(0, Int(0.5 * sampleRate) - s.count))
         let l = integratedLoudness([padded, padded])
         return l.isFinite ? l : -20
@@ -292,8 +304,89 @@ public enum AudioMixer {
                 phase += 2 * .pi * (55 + 90 * exp(-t * 30)) / sr
                 return sin(phase) * exp(-t * 16) * min(1, t * 1500)
             }
-        case "whoosh", "rise":
-            let length = name == "whoosh" ? 0.45 : 1.2
+        case "impact":
+            // A low hit with a noisy crack on top and a long tail.
+            var phase = 0.0
+            return samples(1.4) { t in
+                phase += 2 * .pi * (48 + 120 * exp(-t * 18)) / sr
+                let body = sin(phase) * exp(-t * 3.2)
+                let crack = noise() * exp(-t * 40) * 0.6
+                return (body + crack) * min(1, t * 3000)
+            }
+        case "boom":
+            var phase = 0.0
+            return samples(2.6) { t in
+                phase += 2 * .pi * (36 + 60 * exp(-t * 6)) / sr
+                return (sin(phase) + 0.3 * sin(2 * phase)) * exp(-t * 1.4) * min(1, t * 800)
+            }
+        case "subdrop":
+            var phase = 0.0
+            return samples(1.6) { t in
+                phase += 2 * .pi * (30 + 80 * exp(-t * 2.5)) / sr
+                return sin(phase) * exp(-t * 1.8) * min(1, t * 400)
+            }
+        case "glitch":
+            // Bit-crushed, sample-held noise and tone in short bursts.
+            var held = 0.0, count = 0
+            return samples(0.32) { t in
+                if count == 0 { held = noise() * 0.7 + sin(2 * .pi * 180 * t) * 0.5; count = Int(sr / 1800) }
+                count -= 1
+                let gate = (Int(t * 38) % 3 == 1) ? 0.15 : 1.0
+                return (held * 8).rounded() / 8 * gate * exp(-t * 4)
+            }
+        case "swell":
+            // A reverse cymbal: noise and a soft tone growing into the hit.
+            var y1 = 0.0
+            return samples(1.6) { t in
+                let u = t / 1.6
+                y1 = y1 * 0.6 + noise() * 0.4
+                return (noise() - y1 + 0.3 * sin(2 * .pi * 440 * t)) * pow(u, 3) * (u < 0.98 ? 1 : (1 - u) / 0.02) * 0.8
+            }
+        case "shutter":
+            // Two quick mechanical clicks with a ring near 7 kHz.
+            return samples(0.09) { t in
+                func click(_ at: Double) -> Double {
+                    let d = t - at
+                    return d < 0 ? 0 : (noise() * 0.5 + sin(2 * .pi * 7000 * d)) * exp(-d * 420)
+                }
+                return click(0) + 0.7 * click(0.045)
+            }
+        case "snap":
+            return samples(0.06) { t in (noise() * 0.6 + sin(2 * .pi * 1600 * t)) * exp(-t * 160) * min(1, t * 6000) }
+        case "shimmer":
+            // An airy sparkle: high partials fading in and out.
+            let notes = [1760.0, 2217.5, 2637.0, 3520.0]
+            return samples(2.0) { t in
+                let env = sin(.pi * min(1, t / 2.0))
+                return notes.enumerated().reduce(0.0) { sum, n in
+                    sum + sin(2 * .pi * n.element * t + Double(n.offset)) * (0.5 + 0.5 * sin(2 * .pi * (3 + Double(n.offset)) * t))
+                } * env * 0.18
+            }
+        case "chime":
+            return samples(1.0) { t in
+                let a = sin(2 * .pi * 1318.5 * t) * exp(-t * 5)
+                let b = t > 0.12 ? sin(2 * .pi * 1975.5 * (t - 0.12)) * exp(-(t - 0.12) * 4.5) : 0
+                return (a + b) * 0.5 * min(1, t * 2000)
+            }
+        case "blip":
+            return samples(0.07) { t in sin(2 * .pi * 1046.5 * t) * exp(-t * 60) * min(1, t * 3000) }
+        case "key":
+            return samples(0.035) { t in (noise() * 0.7 + sin(2 * .pi * 3200 * t) * 0.4) * exp(-t * 220) }
+        case "paper":
+            var y1 = 0.0
+            return samples(0.35) { t in
+                y1 = y1 * 0.85 + noise() * 0.15
+                return (noise() - y1) * sin(.pi * t / 0.35) * (0.6 + 0.4 * sin(2 * .pi * 23 * t))
+            }
+        case "flash":
+            // The bright "whoomp" under a white flash: a short airy burst.
+            var y1 = 0.0
+            return samples(0.22) { t in
+                y1 = y1 * 0.3 + noise() * 0.7
+                return y1 * exp(-t * 18) * min(1, t * 900) + sin(2 * .pi * 90 * t) * exp(-t * 25) * 0.5
+            }
+        case "whoosh", "rise", "riser":
+            let length = name == "whoosh" ? 0.45 : name == "riser" ? 2.0 : 1.2
             // Noise through a swept two-pole band-pass.
             var y1 = 0.0, y2 = 0.0
             return samples(length) { t in
