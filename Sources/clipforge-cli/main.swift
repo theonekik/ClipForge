@@ -121,6 +121,13 @@ if args.first == "cleanup" {
     }
     exit(0)
 }
+if args.first == "style-previews" {
+    // Draws preview sketches for styles that ship no picture.
+    Spike.run {
+        let made = await StylePosters.makeMissing(settings: settings) { print($0) }
+        print("made \(made)")
+    }
+}
 if args.first == "voices", args.count >= 2 {
     // voices <engine id>: what the voice picker lists for that engine.
     Spike.run {
@@ -239,6 +246,22 @@ Spike.run { try await UsageLog.$sink.withValue(UsageLog.Sink(project: package.ur
                      suggestion.beats.count, Date().timeIntervalSince(t0), suggestion.note.map { " — \($0)" } ?? ""))
         for b in suggestion.beats { print(String(format: "  %5.1f–%5.1f  %-11@ %@", b.start, b.end, b.kind.label, b.headline)) }
         if args.contains("--save") { project.beats = suggestion.beats; try package.save(project) }
+
+    case "cuts":
+        // cuts <project> <calm|punchy|documentary|still> [--tighten]: set a talking-head video's cut style.
+        var project = try package.load()
+        guard let style = args.count > 2 ? CutStyle(rawValue: args[2]) : nil, let footage = project.footage else {
+            print("cuts <project> <\(CutStyle.allCases.map(\.rawValue).joined(separator: "|"))> [--tighten]"); return
+        }
+        project.cutStyle = style
+        project.tightenPauses = args.contains("--tighten")
+        project.beats = TalkingHead.cuts(style, footage: footage, keeping: project.beats)
+        try package.save(project)
+        for b in project.beats where b.kind == .zoom { print(String(format: "  zoom %5.1f–%5.1f ×%.2f %@", b.start, b.end, b.params["scale"]?.number ?? 0, b.params["ease"]?.string ?? "snap")) }
+        if project.tightenPauses {
+            let kept = TalkingHead.keptRanges(footage.words, duration: footage.duration)
+            print(String(format: "keeps %.1f of %.1f s", kept.reduce(0) { $0 + $1.upperBound - $1.lowerBound }, footage.duration))
+        }
 
     case "th-params":
         // The overlay template's parameters, for debugging it in a browser.

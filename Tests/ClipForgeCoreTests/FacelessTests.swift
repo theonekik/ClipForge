@@ -148,3 +148,26 @@ let sample = [
     #expect(StyleLibrary.slugify("Roblox Story Shorts!") == "roblox-story-shorts")
     #expect(StyleLibrary.slugify("teal_orange  grade") == "teal-orange-grade")
 }
+
+@Test func pauseCutting() {
+    let words = [TimedWord(text: "Hi", start: 1, end: 1.4), TimedWord(text: "there.", start: 1.5, end: 2),
+                 TimedWord(text: "So", start: 5, end: 5.3)]
+    let kept = TalkingHead.keptRanges(words, duration: 6)
+    #expect(kept.count == 2)
+    #expect(abs(kept[0].lowerBound - 0.85) < 0.001 && abs(kept[0].upperBound - 2.15) < 0.001)
+    // The second sentence moves up to right after the first stretch.
+    #expect(abs(TalkingHead.remap(5, through: kept) - 1.45) < 0.001)
+}
+
+@Test func cutStyles() {
+    var words: [TimedWord] = []
+    var t = 0.0
+    for i in 0..<40 { words.append(TimedWord(text: i % 6 == 5 ? "end." : "word", start: t, end: t + 0.3)); t += 0.4 }
+    let footage = Footage(file: "f.mov", originalName: "f.mov", duration: t, width: 1920, height: 1080, words: words)
+    let keep = Beat(kind: .keyword, start: 2, duration: 1, params: [:])
+    #expect(TalkingHead.cuts(.still, footage: footage, keeping: [keep]) == [keep])
+    let punchy = TalkingHead.cuts(.punchy, footage: footage, keeping: [keep]).filter { $0.kind == .zoom }
+    #expect(!punchy.isEmpty && punchy.allSatisfy { $0.params["ease"]?.string == "cut" })
+    let doc = TalkingHead.cuts(.documentary, footage: footage, keeping: [keep]).filter { $0.kind == .zoom }
+    #expect(!doc.isEmpty && ZoomCurve(doc).scale(at: doc[0].start + 0.05) < ZoomCurve(doc).scale(at: doc[0].end - 0.05))
+}

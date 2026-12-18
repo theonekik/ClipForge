@@ -434,6 +434,10 @@ public struct Project: Codable, Hashable, Sendable {
     public var beats: [Beat]
     public var framing: Framing = .auto
     public var motion: MotionStyle = .corporate
+    /// Talking-head editing rhythm: how the camera moves between graphics.
+    public var cutStyle: CutStyle = .calm
+    /// Talking-head: cut out the speaker's long pauses when exporting.
+    public var tightenPauses = false
     /// The shapes this video is made in. The first is the one being edited
     /// (`aspect` follows it); export makes every one.
     public var formats: [AspectPreset] = []
@@ -451,7 +455,7 @@ public struct Project: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, title, kind, skill, aspect, fps, style, voice, scenes, footage, captions, beats, framing, motion
-        case formats, faceless
+        case formats, faceless, cutStyle, tightenPauses
     }
 
     /// Reads version 1 files too (no kind, skill, footage, captions or beats).
@@ -472,6 +476,8 @@ public struct Project: Codable, Hashable, Sendable {
         motion = try c.decodeIfPresent(MotionStyle.self, forKey: .motion) ?? .corporate
         formats = try c.decodeIfPresent([AspectPreset].self, forKey: .formats) ?? []
         faceless = try c.decodeIfPresent(FacelessPlan.self, forKey: .faceless)
+        cutStyle = try c.decodeIfPresent(CutStyle.self, forKey: .cutStyle) ?? .calm
+        tightenPauses = try c.decodeIfPresent(Bool.self, forKey: .tightenPauses) ?? false
     }
 
     /// The shapes to export: `formats`, or the current aspect for older projects.
@@ -510,5 +516,26 @@ public struct Project: Codable, Hashable, Sendable {
                 "detail": .string("Local-first · model-agnostic"),
             ], script: "Make your first explainer today."),
         ])
+    }
+}
+
+/// How a talking-head video is cut: where the camera punches in and how.
+public enum CutStyle: String, Codable, CaseIterable, Sendable {
+    /// A gentle punch-in on the questions the speaker asks.
+    case calm
+    /// A hard cut in or out every few seconds, on sentence starts (Shorts and Reels).
+    case punchy
+    /// A slow push-in through each idea, like a documentary interview.
+    case documentary
+    /// No camera moves.
+    case still
+
+    public var label: String {
+        switch self {
+        case .calm: "Calm: zoom on questions"
+        case .punchy: "Punchy: cut in and out"
+        case .documentary: "Documentary: slow push-ins"
+        case .still: "Still: no camera moves"
+        }
     }
 }

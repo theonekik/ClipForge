@@ -37,6 +37,15 @@ struct LookGallery: View {
                 TextField("Search \(readyLooks.count + styles.count) looks and styles", text: $search).textFieldStyle(.plain)
                 Menu {
                     Button("Import Style Skill…", systemImage: "square.and.arrow.down") { importing = true }
+                    let missing = styles.filter { $0.poster == nil }.count
+                    if missing > 0 {
+                        Button("Make \(missing) Missing Preview\(missing == 1 ? "" : "s")", systemImage: "photo.badge.plus") {
+                            let settings = model.settings
+                            model.activity.run("Style previews") { job in
+                                _ = await StylePosters.makeMissing(settings: settings) { s in await MainActor.run { job.detail = s } }
+                            }
+                        }
+                    }
                     if hiddenCount > 0 {
                         Button("Show \(hiddenCount) Removed Style\(hiddenCount == 1 ? "" : "s") Again", systemImage: "eye") {
                             try? StyleLibrary.restoreHidden(); reload()

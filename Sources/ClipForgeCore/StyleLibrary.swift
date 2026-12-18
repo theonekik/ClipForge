@@ -108,11 +108,18 @@ public enum StyleLibrary {
     }
 
     /// A picture that shows the style, if the skill ships one.
-    static func poster(in dir: URL) -> URL? {
+    static func poster(in dir: URL, anyPicture: Bool = false) -> URL? {
         let pictures = files(in: dir).filter { ["jpg", "jpeg", "png", "webp"].contains($0.pathExtension.lowercased()) }
         let named = ["poster", "cover", "preview", "thumbnail", "thumb", "hero", "example", "sample"]
-        return pictures.first { p in named.contains { p.deletingPathExtension().lastPathComponent.lowercased().contains($0) } }
+        if let hit = pictures.first(where: { p in named.contains { p.deletingPathExtension().lastPathComponent.lowercased().contains($0) } }) {
+            return hit
+        }
+        guard anyPicture else { return nil }
+        // Otherwise the biggest picture it ships (likely an example frame, not an icon).
+        return pictures.max { size($0) < size($1) }.flatMap { size($0) > 40_000 ? $0 : nil }
     }
+
+    private static func size(_ url: URL) -> Int { (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
 
     static func slugify(_ s: String) -> String {
         s.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }.reduce(into: "") { r, c in

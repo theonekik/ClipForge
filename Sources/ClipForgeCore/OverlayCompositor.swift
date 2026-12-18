@@ -111,20 +111,30 @@ public struct ZoomCurve: Sendable, Hashable {
     /// Zooms aim at a point this far down the frame (where a face usually is).
     public static let focusFromTop: Double = 0.4
     public let segments: [Segment]
-    public struct Segment: Sendable, Hashable { public let start, end, scale: Double }
+    /// `ease`: "snap" (quick in, ease out), "cut" (hard cut in and out) or "slow" (push in across the whole beat).
+    public struct Segment: Sendable, Hashable { public let start, end, scale: Double; public var ease = "snap" }
 
     public init(_ beats: [Beat]) {
         segments = beats.filter { $0.kind == .zoom }.map {
-            Segment(start: $0.start, end: $0.end, scale: min(1.6, max(1.02, $0.params["scale"]?.number ?? 1.15)))
+            Segment(start: $0.start, end: $0.end, scale: min(1.6, max(1.02, $0.params["scale"]?.number ?? 1.15)),
+                    ease: $0.params["ease"]?.string ?? "snap")
         }
     }
 
     public func scale(at t: Double) -> Double {
         var k = 1.0
         for s in segments where t >= s.start && t <= s.end {
-            let into = min(1, (t - s.start) / 0.12), out = min(1, (s.end - t) / 0.2)
-            let e = min(into, out)
-            k = max(k, 1 + (s.scale - 1) * (e * e * (3 - 2 * e)))
+            let e: Double
+            switch s.ease {
+            case "cut": e = 1
+            case "slow":
+                let x = min(1, (t - s.start) / max(0.1, s.end - s.start))
+                e = x * x * (3 - 2 * x)
+            default:
+                let into = min(1, (t - s.start) / 0.12), out = min(1, (s.end - t) / 0.2)
+                let m = min(into, out); e = m * m * (3 - 2 * m)
+            }
+            k = max(k, 1 + (s.scale - 1) * e)
         }
         return k
     }

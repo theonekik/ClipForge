@@ -1017,11 +1017,9 @@ struct DeliverPanel: View {
                     .controlSize(.small)
                 }
 
-                if !exports.isEmpty {
-                    Divider()
-                    StillsSection(model: model, carousel: false)
-                    StillsSection(model: model, carousel: true)
-                }
+                Divider()
+                StillsSection(model: model, carousel: false, ready: !exports.isEmpty)
+                StillsSection(model: model, carousel: true, ready: !exports.isEmpty)
 
                 let moments = model.shortMoments
                 if !moments.isEmpty {
@@ -1159,6 +1157,8 @@ struct PendingLookBanner: View {
 struct StillsSection: View {
     @Bindable var model: AppModel
     let carousel: Bool
+    /// The pictures come from the finished film, so this waits for an export.
+    var ready = true
 
     var body: some View {
         let urls = model.stills(carousel: carousel)
@@ -1168,10 +1168,12 @@ struct StillsSection: View {
                 Spacer()
                 Button(urls.isEmpty ? "Make" : "Remake") { model.makeStills(carousel: carousel) }
                     .buttonStyle(.soft).controlSize(.small)
+                    .disabled(!ready)
             }
             if urls.isEmpty {
-                Text(carousel ? "6 to 8 swipeable slides that tell the video's story, 4:5."
-                              : "Three options with a few big words over the strongest moments.")
+                Text((carousel ? "6 to 8 swipeable slides that tell the video's story, 4:5."
+                               : "Three options with a few big words over the strongest moments.")
+                     + (ready ? "" : " Export the video first."))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {

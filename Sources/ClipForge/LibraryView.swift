@@ -102,14 +102,6 @@ struct LibraryView: View {
     }
 }
 
-struct LibraryButton: View {
-    @Environment(\.openWindow) private var openWindow
-    var body: some View {
-        Button { openWindow(id: "library") } label: { Label("Library", systemImage: "square.grid.2x2") }
-            .help("All your videos (⇧⌘L)")
-    }
-}
-
 // MARK: - Activity
 
 struct ActivityButton: View {

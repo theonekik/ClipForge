@@ -408,6 +408,65 @@ public enum TalkingHead {
                     params: Beat.checklistParams(title: "", items: items))
     }
 
+    /// The camera moves for a cut style, replacing any made before.
+    public static func cuts(_ style: CutStyle, footage: Footage, keeping beats: [Beat]) -> [Beat] {
+        let others = beats.filter { $0.kind != .zoom }
+        let words = footage.words, duration = footage.duration
+        switch style {
+        case .still: return others
+        case .calm: return others + heuristicZooms(words, duration: duration)
+        case .punchy:
+            // Alternate between a tight and a wide frame on sentence starts, at most every 4 s.
+            var out: [Beat] = [], last = -10.0, tight = true
+            let starts = sentences(words).map(\.start) + [duration]
+            for (i, s) in starts.dropLast().enumerated() where s - last >= 4 {
+                let end = min(starts[i + 1], s + 9, duration)
+                guard end - s > 1.2 else { continue }
+                if tight { out.append(Beat(kind: .zoom, start: s, duration: end - s, params: ["scale": .number(1.18), "ease": .string("cut")])) }
+                tight.toggle(); last = s
+            }
+            return others + out
+        case .documentary:
+            // A slow push through each idea (groups of sentences, ~8–15 s).
+            var out: [Beat] = [], groupStart: Double?
+            let starts = sentences(words).map(\.start) + [duration]
+            for (i, s) in starts.dropLast().enumerated() {
+                let g = groupStart ?? s
+                if groupStart == nil { groupStart = s }
+                let next = starts[i + 1]
+                if next - g >= 8 || i == starts.count - 2 {
+                    out.append(Beat(kind: .zoom, start: g, duration: max(1, next - g - 0.05), params: ["scale": .number(1.1), "ease": .string("slow")]))
+                    groupStart = nil
+                }
+            }
+            return others + out
+        }
+    }
+
+    /// The stretches of footage to keep when cutting pauses longer than `gap` (with a little air either side).
+    public static func keptRanges(_ words: [TimedWord], duration: Double, gap: Double = 0.6, air: Double = 0.15) -> [ClosedRange<Double>] {
+        guard let first = words.first else { return [0...duration] }
+        var out: [ClosedRange<Double>] = []
+        var start = max(0, first.start - air), end = first.end
+        for w in words.dropFirst() {
+            if w.start - end > gap { out.append(start...min(duration, end + air)); start = max(0, w.start - air) }
+            end = max(end, w.end)
+        }
+        out.append(start...min(duration, end + air))
+        return out
+    }
+
+    /// Moves a time in the original footage to where it lands once pauses are cut.
+    public static func remap(_ t: Double, through ranges: [ClosedRange<Double>]) -> Double {
+        var out = 0.0
+        for r in ranges {
+            if t < r.lowerBound { return out }
+            if t <= r.upperBound { return out + t - r.lowerBound }
+            out += r.upperBound - r.lowerBound
+        }
+        return out
+    }
+
     /// Punch-ins on questions the speaker asks (a hook that works for most talks).
     static func heuristicZooms(_ words: [TimedWord], duration: Double) -> [Beat] {
         var out: [Beat] = []
@@ -534,19 +593,30 @@ public final class TalkingHeadExporter {
               let baseTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: OverlayCompositor.baseTrackID),
               let overlayTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: OverlayCompositor.overlayTrackID)
         else { throw CocoaError(.fileReadCorruptFile) }
-        try baseTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: baseSource, at: .zero)
         let overlayDuration = try await overlay.load(.duration)
-        try overlayTrack.insertTimeRange(CMTimeRange(start: .zero, duration: min(overlayDuration, duration)),
-                                         of: overlaySource, at: .zero)
-        if let audio = try await base.loadTracks(withMediaType: .audio).first,
-           let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            try audioTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: audio, at: .zero)
+        let audio = try await base.loadTracks(withMediaType: .audio).first
+        let audioTrack = audio == nil ? nil : composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        // Every track takes the same stretches, so captions and graphics stay in sync when pauses are cut.
+        let ranges = project.tightenPauses ? TalkingHead.keptRanges(footage.words, duration: duration.seconds) : [0...duration.seconds]
+        var at = CMTime.zero
+        for r in ranges {
+            let range = CMTimeRange(start: CMTime(seconds: r.lowerBound, preferredTimescale: 600),
+                                    end: CMTime(seconds: r.upperBound, preferredTimescale: 600))
+            try baseTrack.insertTimeRange(range, of: baseSource, at: at)
+            if range.end <= overlayDuration { try overlayTrack.insertTimeRange(range, of: overlaySource, at: at) }
+            if let audio, let audioTrack { try audioTrack.insertTimeRange(range, of: audio, at: at) }
+            at = at + range.duration
         }
-
-        _ = overlayTrack
-        let instruction = OverlayInstruction(timeRange: CMTimeRange(start: .zero, duration: duration),
+        let total = at
+        let zoomBeats = project.beats.filter { $0.kind == .zoom }.map { b -> Beat in
+            var b = b
+            let s = TalkingHead.remap(b.start, through: ranges), e = TalkingHead.remap(b.end, through: ranges)
+            b.start = s; b.duration = max(0.1, e - s)
+            return b
+        }
+        let instruction = OverlayInstruction(timeRange: CMTimeRange(start: .zero, duration: total),
                                              baseTransform: try await baseSource.load(.preferredTransform),
-                                             framing: project.framing, zooms: ZoomCurve(project.beats))
+                                             framing: project.framing, zooms: ZoomCurve(zoomBeats))
         let videoComposition = AVMutableVideoComposition()
         videoComposition.customVideoCompositorClass = OverlayCompositor.self
         videoComposition.renderSize = CGSize(width: format.width, height: format.height)

@@ -101,7 +101,11 @@ public enum Studio {
         }
         out += StyleLibrary.importedStyles()
         let hidden = StyleLibrary.hidden()
-        for i in out.indices { out[i].madeFor = Style.shapes(in: out[i].guide) }
+        for i in out.indices {
+            out[i].madeFor = Style.shapes(in: out[i].guide)
+            // A picture the skill ships anywhere in its folder, else a drawn sketch.
+            if out[i].poster == nil { out[i].poster = StyleLibrary.poster(in: out[i].folder, anyPicture: true) ?? StylePosters.sketch(for: out[i].id) }
+        }
         return out.filter { !hidden.contains($0.id) }.sorted { ($0.category, $0.name) < ($1.category, $1.name) }
     }
 

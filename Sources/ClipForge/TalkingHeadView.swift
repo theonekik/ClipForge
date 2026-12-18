@@ -315,7 +315,7 @@ struct TalkingHeadInspector: View {
         return Binding(get: { params.wrappedValue[key]?.number ?? fallback }, set: { params.wrappedValue[key] = .number($0) })
     }
 
-    private var captionsSection: some View {
+    @ViewBuilder private var captionsSection: some View {
         Section("Captions") {
             Picker("Style", selection: $model.project.captions.style) {
                 ForEach(CaptionSettings.Style.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -331,6 +331,17 @@ struct TalkingHeadInspector: View {
                 ForEach(MotionStyle.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .help("How every graphic moves: one style for the whole video")
+        }
+        Section("Cuts") {
+            Picker("Camera", selection: Binding(get: { model.project.cutStyle }, set: { style in
+                model.project.cutStyle = style
+                if let f = model.project.footage { model.project.beats = TalkingHead.cuts(style, footage: f, keeping: model.project.beats) }
+            })) {
+                ForEach(CutStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .help("Replaces the punch-in zooms with this style's camera moves")
+            Toggle("Cut out long pauses", isOn: $model.project.tightenPauses)
+                .help("Removes pauses over 0.6 s from the export. The preview still plays every pause.")
         }
     }
 
