@@ -79,9 +79,26 @@ public enum TalkingHead {
     public static func suggestBeats(for project: Project, skill: Skill?, model: ModelProfile?,
                                     speaker: String? = nil) async throws -> (beats: [Beat], usedModel: Bool, note: String?) {
         guard let footage = project.footage, !footage.words.isEmpty else { return ([], false, "No transcript yet.") }
-        guard let model, model.isReady, let endpoint = model.endpoint else {
+        guard let model, model.isReady, model.endpoint != nil else {
             return (heuristicBeats(footage, speaker: speaker), false, "No model is ready for scene planning; used built-in rules.")
         }
+        // A slow, busy or failing model (longer videos, reasoning models) must never lose the
+        // import: after a time limit or an error, the built-in rules place the graphics.
+        do {
+            return try await ScriptShootout.limited(seconds: 150) {
+                try await modelBeats(for: project, skill: skill, model: model, speaker: speaker)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return (heuristicBeats(footage, speaker: speaker), false,
+                    "\(model.name) couldn't plan the graphics (\(error)); used built-in rules.")
+        }
+    }
+
+    static func modelBeats(for project: Project, skill: Skill?, model: ModelProfile,
+                           speaker: String?) async throws -> (beats: [Beat], usedModel: Bool, note: String?) {
+        guard let footage = project.footage, let endpoint = model.endpoint else { return ([], false, nil) }
         let lines = sentences(footage.words).map { String(format: "[%.1f] %@", $0.start, $0.text) }.joined(separator: "\n")
         let system = """
         You add on-screen graphics to a talking-head video. You are given the transcript with start times in seconds.
@@ -116,14 +133,14 @@ public enum TalkingHead {
         """
         let user = "Video length: \(String(format: "%.1f", footage.duration)) s. Speaker name: \(speaker ?? "unknown — leave name empty").\nTranscript:\n\(lines)"
         let client = ModelClient(endpoint, step: "Talking-head plan")
-        var reply = try await client.complete(system: system, messages: [ChatMessage(.user, user)], maxTokens: 1500)
+        var reply = try await client.complete(system: system, messages: [ChatMessage(.user, user)], maxTokens: 4000)
         var (beats, errors) = parseBeats(reply, duration: footage.duration, speaker: speaker)
         if beats.isEmpty, !errors.isEmpty {
             // Ask afresh rather than echoing a garbled reply back (a broken reply
             // can be deeply nested and get the request itself rejected).
             reply = try await client.complete(system: system, messages: [
                 ChatMessage(.user, user + "\n\nA previous attempt was invalid (\(errors.prefix(3).joined(separator: "; "))). Reply with valid JSON only."),
-            ], maxTokens: 1500)
+            ], maxTokens: 4000)
             (beats, errors) = parseBeats(reply, duration: footage.duration, speaker: speaker)
         }
         if ProcessInfo.processInfo.environment["CLIPFORGE_DEBUG"] != nil { print("model reply:\n\(reply)") }

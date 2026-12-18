@@ -1,6 +1,6 @@
 # ClipForge handoff
 
-Everything another coding agent (Codex, Antigravity, Claude Code, anyone) needs to continue ClipForge development. Last updated 2026-12-18 at **v0.6.2** (ClipForge Studio restyle) (branch `faceless/redesign`).
+Everything another coding agent (Codex, Antigravity, Claude Code, anyone) needs to continue ClipForge development. Last updated 2026-12-18 at **v0.6.4** (branch `faceless/redesign`).
 
 Read this file, then [AGENTS.md](AGENTS.md) for the working rules. The rules are not optional: several of them exist because of bugs the owner hit.
 
@@ -125,7 +125,8 @@ Known issues and notes:
 - The owner's NVIDIA model is `stepfun-ai/step-5-preview`: slow, reasoning-heavy, ignores "thinking off". The fallback chain handles it (Qwen4 on the same key takes over). Recommend Qwen4 or Kimi as the NVIDIA model.
 - The owner's OpenRouter key returns 401 "User not found" (needs re-entering by the owner).
 - Gemini Flash returns 503 under load; retries and hand-over handle it.
-- Some steps still use a single model with no fallback: `ExplainerGenerator` (template explainers), `TalkingHead.suggestBeats`, `StylePosters`, `FrameReviewer`. Moving them to `ModelChain` is a good small task.
+- Talking-head import bug (0.6.4): with a slow planning model (NVIDIA step-5) on a 1 min+ clip, `suggestBeats` hit the 180 s request timeout, the whole import was deleted and the error alert was hidden behind the New Video sheet, so the sheet just came back. Now: 150 s limit then built-in rules, 4000 max tokens, and the sheet closes on error. Verified with a 124 s clip.
+- Some steps still use a single model with no fallback: `ExplainerGenerator` (template explainers), `TalkingHead.suggestBeats` (now time-limited with rule fallback, but no second model), `StylePosters`, `FrameReviewer`. Moving them to `ModelChain` is a good small task.
 - The ready look "Clean motion" has no poster image.
 - If a shot-design batch fails on every model, those shots keep their rule-based filler design. The video still renders; the user can press Redesign.
 
@@ -142,7 +143,7 @@ Known issues and notes:
 
 ### New icon and DMG (0.6.1)
 
-App icon redrawn from the owner's reference ("Glossy ClipForge Studio Icon"): artwork only (no text) on deep violet, in `Support/AppIcon.icon/Assets/artwork.png`; `swift scripts/make-icon.swift <reference.png> <out.png>` recreates it. `make-dmg.sh` now leaves out unfinished looks (no `poster.png`). `build/ClipForge-0.6.2.dmg` (every style package + finished looks, ClipForge Studio restyle) made on 2026-12-18 and copied to `~/Desktop` (replaces 0.6.1). Rebuild with `./scripts/make-dmg.sh`. Installed in /Applications.
+App icon redrawn from the owner's reference ("Glossy ClipForge Studio Icon"): artwork only (no text) on deep violet, in `Support/AppIcon.icon/Assets/artwork.png`; `swift scripts/make-icon.swift <reference.png> <out.png>` recreates it. `make-dmg.sh` now leaves out unfinished looks (no `poster.png`). `build/ClipForge-0.6.4.dmg` (every style package + finished looks) made on 2026-12-18 and copied to `~/Desktop` (replaces older ones). Rebuild with `./scripts/make-dmg.sh`. Installed in /Applications.
 
 ### 1-minute default (0.6.1)
 
@@ -254,6 +255,7 @@ rm -rf /Applications/ClipForge.app && ditto "$NEW_APP" /Applications/ClipForge.a
 
 | Version | What |
 |---|---|
+| 0.6.4 | Talking-head import of 1 min+ clips fixed: graphics planning has a 150 s limit and falls back to built-in rules instead of failing; import errors close the sheet so the message shows |
 | 0.6.3 | Styles page and Settings tab bar to the inner-pages reference |
 | 0.6.2 | ClipForge Studio restyle (violet theme, sidebar, new Home), renamed |
 | 0.6.1 | Studio builder fallback chain and picker; 1-minute default length |

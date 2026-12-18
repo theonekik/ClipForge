@@ -246,6 +246,7 @@ final class AppModel {
         let pkg = ProjectPackage(url: Self.newProjectURL(title: title))
         busyStatus = "Importing \(video.lastPathComponent)"
         defer { busyStatus = nil }
+        var suggestNote: String?
         do {
             try pkg.ensureFolders()
             var footage = try await TalkingHead.importFootage(video, into: pkg)
@@ -258,12 +259,16 @@ final class AppModel {
                                                                 model: settings.model(for: .planning),
                                                                 speaker: speaker.isEmpty ? nil : speaker)
                 project.beats = result.beats
+                if !result.usedModel, let note = result.note { suggestNote = note }
             }
             try pkg.save(project)
             adopt(pkg, project)
             showNewVideo = false
+            if let note = suggestNote { errorMessage = note }
         } catch {
             try? FileManager.default.removeItem(at: pkg.url)
+            // Close the sheet so the message is seen (an alert behind a sheet never shows).
+            showNewVideo = false
             errorMessage = "Couldn't import the video: \(error)"
         }
     }
