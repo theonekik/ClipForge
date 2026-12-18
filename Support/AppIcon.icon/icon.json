@@ -1,16 +1,11 @@
 {
   "fill" : {
-    "automatic-gradient" : "extended-srgb:0.82353,0.27059,0.17255,1.00000"
+    "solid" : "extended-srgb:0.05000,0.02500,0.15000,1.00000"
   },
   "groups" : [
     {
-      "layers" : [ { "image-name" : "play.svg", "name" : "play" } ],
-      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
-      "translucency" : { "enabled" : true, "value" : 0.4 }
-    },
-    {
-      "layers" : [ { "image-name" : "spark.svg", "name" : "spark" } ],
-      "shadow" : { "kind" : "layer-color", "opacity" : 0.5 },
+      "layers" : [ { "image-name" : "artwork.png", "name" : "artwork" } ],
+      "shadow" : { "kind" : "none", "opacity" : 0 },
       "translucency" : { "enabled" : false, "value" : 0 }
     }
   ],
