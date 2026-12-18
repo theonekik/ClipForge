@@ -43,14 +43,8 @@ public struct ScriptShootout: Sendable {
             out.append(m)
         }
         // Other strong writers the first provider serves come next (they share its working key)…
-        let preferred = ["kimi", "qwen", "glm", "deepseek", "minimax", "step-", "llama-4", "mistral-large", "nemotron-3-ultra", "gemini", "claude", "gpt"]
-        if let base = out.first, let endpoint = base.endpoint {
-            let offered = ((try? await ModelClient(endpoint).availableModels()) ?? []).map(\.id).filter { ModelClient.isChatModel($0) }
-            for key in preferred where out.count < 3 {
-                guard let id = offered.first(where: { $0.lowercased().contains(key) && !$0.lowercased().contains("mini") }) else { continue }
-                var m = base; m.model = id; m.name = Self.shortName(id); m.thinkingOff = true
-                add(m)
-            }
+        if let base = out.first {
+            for m in await Self.alternates(of: base, count: 3) where out.count < 3 { add(m) }
         }
         // …then your other providers.
         for m in settings.models where m.isReady && m.enabled && m.endpoint?.baseURL.host?.hasPrefix("127.") != true { add(m) }
@@ -58,6 +52,22 @@ public struct ScriptShootout: Sendable {
     }
 
     public static func key(_ p: ModelProfile) -> String { p.id + "|" + p.model }
+
+    /// Other strong models the same provider serves with the same key, fast ones
+    /// first, with thinking off: stand-ins when the chosen model is slow or busy.
+    public static func alternates(of base: ModelProfile, count: Int) async -> [ModelProfile] {
+        guard let endpoint = base.endpoint else { return [] }
+        let preferred = ["qwen", "kimi", "glm", "deepseek", "minimax", "step-", "llama-4", "mistral-large", "nemotron-3-ultra", "gemini", "claude", "gpt"]
+        let offered = ((try? await ModelClient(endpoint).availableModels()) ?? []).map(\.id).filter { ModelClient.isChatModel($0) }
+        var out: [ModelProfile] = []
+        for key in preferred where out.count < count {
+            guard let id = offered.first(where: { $0.lowercased().contains(key) && !$0.lowercased().contains("mini") }),
+                  id != base.model else { continue }
+            var m = base; m.model = id; m.name = shortName(id); m.thinkingOff = true
+            out.append(m)
+        }
+        return out
+    }
 
     /// "moonshotai/kimi-k3.1-pro" → "Kimi K3.1 Pro".
     static func shortName(_ id: String) -> String {

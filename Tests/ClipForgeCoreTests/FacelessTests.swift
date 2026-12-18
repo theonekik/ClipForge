@@ -189,3 +189,8 @@ let sample = [
     #expect(hookOnly.total == 5.5)
     #expect(balanced.total > hookOnly.total)
 }
+
+@Test func titleLineIsNotNarrated() {
+    let c = FacelessPlan.chapters(from: "# My Video\n\nFirst words.\n\n## Two\n\nMore.")
+    #expect(c.map(\.text) == ["First words.", "More."])
+}

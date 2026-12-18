@@ -38,9 +38,13 @@ public struct ScriptWriter: Sendable {
             guard let m, m.isReady, !out.contains(where: { $0.id == m.id && $0.model == m.model && ($0.thinkingOff ?? false) == (m.thinkingOff ?? false) }) else { return }
             out.append(m)
         }
-        for m in preferred + [settings.model(for: .writing), settings.model(for: .planning)].compactMap({ $0 }) {
-            add(m)
+        // Chosen pitch models first, as they are (they already wrote with these settings).
+        for m in preferred { add(m) }
+        // Your writing and planning models: thinking off first. Narration doesn't need
+        // reasoning, and a reasoning model can spend a whole reply thinking.
+        for m in [settings.model(for: .writing), settings.model(for: .planning)].compactMap({ $0 }) {
             if m.thinkingOff != true { var quiet = m; quiet.thinkingOff = true; add(quiet) }
+            add(m)
         }
         return out
     }
@@ -50,10 +54,20 @@ public struct ScriptWriter: Sendable {
                              status: @escaping @Sendable (String) async -> Void = { _ in }) async throws
         -> (title: String, script: String, writer: String) {
         var last: Error = ExplainerGenerator.Failure.noModel("script writing")
+        // Fast stand-ins on the first writer's key go right after it.
+        var writers = writers
+        if let first = writers.first {
+            let extra = await ScriptShootout.alternates(of: first, count: 2)
+                .filter { a in !writers.contains { $0.id == a.id && $0.model == a.model } }
+            writers.insert(contentsOf: extra, at: 1)
+        }
         for (i, w) in writers.enumerated() {
             if i > 0 { await status("\(writers[i - 1].name) didn't finish, so \(w.name)\(w.thinkingOff == true ? " (thinking off)" : "") is writing") }
             do {
-                let made = try await ScriptWriter(profile: w).write(r, outline: outline, hook: hook, status: status)
+                let limit = 60 + r.minutes * 25   // longer videos have more chapters to write
+                let made = try await ScriptShootout.limited(seconds: limit) {
+                    try await ScriptWriter(profile: w).write(r, outline: outline, hook: hook, status: status)
+                }
                 return (made.title, made.script, w.name)
             } catch is CancellationError { throw CancellationError() }
             catch { last = error; FileHandle.standardError.write(Data("writer \(w.name) failed: \(String(describing: error).prefix(300))\n".utf8)) }
@@ -67,7 +81,7 @@ public struct ScriptWriter: Sendable {
     /// The speaking rate for a voice engine.
     public static func wordsPerMinute(engine: String?, settings: AppSettings) -> Double {
         switch settings.speechEngines.first(where: { $0.id == engine })?.kind {
-        case .edge: 165
+        case .edge: 152
         case .gemini, .elevenLabs: 155
         case .fishAudio: 150
         default: wordsPerMinute
@@ -176,7 +190,7 @@ public struct ScriptWriter: Sendable {
             if paragraphs.last?.isEmpty == true { paragraphs.removeLast() }
         }
         func count() -> Int { paragraphs.flatMap { $0 }.reduce(0) { $0 + wordCount($1) } }
-        let limit = Int(Double(maxWords) * 1.12)
+        let limit = Int(Double(maxWords) * 1.06)
         while count() > limit {
             let flat = paragraphs.enumerated().flatMap { p, list in list.indices.map { (p, $0) } }
             guard flat.count > 5 else { break }
@@ -199,7 +213,7 @@ public struct ScriptWriter: Sendable {
         for _ in 0..<2 {
             let have = Self.wordCount(out)
             let ratio = Double(have) / Double(max(1, words))
-            guard ratio > 1.1 || ratio < 0.88 else { break }
+            guard ratio > 1.06 || ratio < 0.88 else { break }
             let current = out
             await status(ratio > 1 ? "Tightening the script to fit the length (\(have) → \(words) words)"
                                    : "Filling out the script to fit the length (\(have) → \(words) words)")

@@ -20,11 +20,21 @@ public struct ShotDesigner: Sendable {
     public let look: Look
     public let templates: TemplateCatalog?
     public let profile: ModelProfile?
+    /// Who takes over when the planning model is too slow or fails: your other
+    /// ready providers, so one slow model can't stall the whole video.
+    public let backups: [ModelProfile]
     public var batchSize = 18
+    /// Longest wait for one batch before the next model takes over.
+    public var batchSeconds = 90.0
 
     public init(look: Look, templates: TemplateCatalog?, settings: AppSettings) {
         self.look = look; self.templates = templates
-        profile = settings.model(for: .planning)
+        let first = settings.model(for: .planning)
+        profile = first
+        backups = settings.models.filter { m in
+            m.isReady && m.enabled && m.endpoint?.baseURL.host?.hasPrefix("127.") != true
+                && !(m.id == first?.id && m.model == first?.model)
+        }
     }
 
     /// Re-designs every shot (or only those in `only`).
@@ -33,7 +43,12 @@ public struct ShotDesigner: Sendable {
         guard let profile, profile.isReady, let endpoint = profile.endpoint else {
             throw ExplainerGenerator.Failure.noModel("scene planning")
         }
-        let client = ModelClient(endpoint, step: "Shot design")
+        var chain: [(name: String, client: ModelClient)] = [(profile.name, ModelClient(endpoint, step: "Shot design"))]
+        // Stand-ins from the same provider (same key, often the fastest way out), then your other providers.
+        for b in await ScriptShootout.alternates(of: profile, count: 2) + backups {
+            if let e = b.endpoint { chain.append((b.name, ModelClient(e, step: "Shot design"))) }
+        }
+        var current = 0
         var report = Report(model: profile.name)
         let timings = plan.timings()
         let map = plan.chapterOfParagraph
@@ -60,7 +75,26 @@ public struct ShotDesigner: Sendable {
             Shots to design (number. [length, chapter] narration):
             \(lines.joined(separator: "\n"))
             """
-            let reply = try? await ask(client, system: systemPrompt(first: batch.first == 0), user: user, count: batch.count)
+            var reply: [Int: [String: JSONValue]]?
+            let system = systemPrompt(first: batch.first == 0), count = batch.count, seconds = batchSeconds
+            while reply == nil, current < chain.count {
+                let client = chain[current].client
+                var why = ""
+                do {
+                    reply = try await ScriptShootout.limited(seconds: seconds) {
+                        try await ScriptShootout.retrying { try await ask(client, system: system, user: user, count: count) }
+                    }
+                } catch is CancellationError { throw CancellationError() }
+                catch { why = String(describing: error).prefix(160).description }
+                if reply == nil, current + 1 < chain.count {
+                    // Too slow or failed: the next model takes over for the rest of the video.
+                    report.notes.append("\(chain[current].name): \(why); \(chain[current + 1].name) took over")
+                    await status("\(chain[current].name) couldn't design the shots, so \(chain[current + 1].name) is taking over")
+                    current += 1
+                    report.model = chain[current].name
+                } else if reply == nil { report.notes.append("\(chain[current].name): \(why)"); break }
+            }
+            try Task.checkCancellation()
             guard var designed = reply else {
                 report.kept += batch.count
                 report.notes.append("shots \(batch.first! + 1)–\(batch.last! + 1): no usable reply")

@@ -159,7 +159,7 @@ if args.first == "shootout", args.count >= 2 {
             let minutes = option("--minutes").flatMap(Double.init) ?? 9
             let t1 = Date()
             let ordered = pitches.compactMap { p in who.first { ScriptShootout.key($0) == p.profileID } }
-            let made = try await ScriptWriter.write(.init(idea: args[1], minutes: minutes, wordsPerMinute: 165),
+            let made = try await ScriptWriter.write(.init(idea: args[1], minutes: minutes, wordsPerMinute: 152),
                                                     writers: ScriptWriter.writers(preferred: ordered, settings: settings),
                                                     outline: .init(title: top.title, chapters: top.chapters), hook: top.hook) { print("  \($0)") }
             print(String(format: "\nscript by %@: %d words (aim %d) in %.0f s", made.writer, ScriptWriter.wordCount(made.script),
@@ -417,7 +417,8 @@ Spike.run { try await UsageLog.$sink.withValue(UsageLog.Sink(project: package.ur
         let minutes = option("--minutes").flatMap(Double.init) ?? 9
         try FileManager.default.createDirectory(at: package.url, withIntermediateDirectories: true)
         let t0 = Date()
-        let r = try await ScriptWriter(settings: settings).write(.init(idea: args[2], minutes: minutes, wordsPerMinute: 165)) { print("  \($0)") }
+        let r = try await ScriptWriter.write(.init(idea: args[2], minutes: minutes, wordsPerMinute: 152),
+                                             writers: ScriptWriter.writers(preferred: [], settings: settings)) { print("  \($0)") }
         try ("# " + r.title + "\n\n" + r.script).write(to: package.url.appendingPathComponent("script.txt"), atomically: true, encoding: .utf8)
         print(String(format: "%@: %d words in %.0f s", r.title, r.script.split(separator: " ").count, Date().timeIntervalSince(t0)))
 
@@ -426,8 +427,9 @@ Spike.run { try await UsageLog.$sink.withValue(UsageLog.Sink(project: package.ur
         guard var plan = project.faceless, let looksRoot = LookCatalog.locateRoot(),
               let look = LookCatalog(root: looksRoot).look(plan.look) else { print("not a faceless project"); exit(2) }
         let only = option("--shots").map { Set($0.split(separator: ",").compactMap { Int($0).map { $0 - 1 } }) }
-        let report = try await ShotDesigner(look: look, templates: catalog, settings: settings)
-            .design(&plan, title: project.title, only: only) { print("  \($0)") }
+        var designer = ShotDesigner(look: look, templates: catalog, settings: settings)
+        if let s = option("--batch-seconds").flatMap(Double.init) { designer.batchSeconds = s }
+        let report = try await designer.design(&plan, title: project.title, only: only) { print("  \($0)") }
         print(report)
         project.faceless = plan
         try package.save(project)

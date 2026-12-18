@@ -188,7 +188,14 @@ public struct ModelClient: Sendable {
                          json: Bool = true) async throws -> String {
         let t0 = Date()
         do {
-            let (text, usage) = try await call(system: system, messages: messages, maxTokens: maxTokens, json: json)
+            let text: String, usage: (Int, Int)
+            do { (text, usage) = try await call(system: system, messages: messages, maxTokens: maxTokens, json: json) }
+            catch ModelError.shape(let why) where why.contains("whole reply on reasoning") {
+                // Some reasoning models ignore "thinking off": give the thinking room
+                // and ask for less of it, once.
+                (text, usage) = try await call(system: system, messages: messages, maxTokens: max(maxTokens * 4, 12_000),
+                                               json: json, lowEffort: true)
+            }
             UsageLog.record(.init(step: step, model: endpoint.model, inputTokens: usage.0, outputTokens: usage.1,
                                   seconds: Date().timeIntervalSince(t0), ok: true))
             return text
@@ -199,7 +206,7 @@ public struct ModelClient: Sendable {
     }
 
     private func call(system: String, messages: [ChatMessage], maxTokens: Int,
-                      json: Bool) async throws -> (String, (Int, Int)) {
+                      json: Bool, lowEffort: Bool = false) async throws -> (String, (Int, Int)) {
         var request: URLRequest
         var body: [String: Any]
         let msgs = messages.map { $0.wire(endpoint.kind) }
@@ -216,6 +223,7 @@ public struct ModelClient: Sendable {
                     "messages": [["role": "system", "content": system]] + msgs]
             if json, jsonMode { body["response_format"] = ["type": "json_object"] }
             if endpoint.thinkingOff { body["chat_template_kwargs"] = ["enable_thinking": false] }
+            if lowEffort { body["reasoning_effort"] = "low" }
         }
         request.httpMethod = "POST"
         request.timeoutInterval = 180

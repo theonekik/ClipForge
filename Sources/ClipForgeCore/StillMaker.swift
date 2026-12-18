@@ -219,16 +219,15 @@ public struct StillMaker {
     }
 
     private func ask(_ prompt: String, step: String) async throws -> [String: Any] {
-        guard let profile = settings.model(for: .planning) ?? settings.model(for: .writing), profile.isReady,
-              let endpoint = profile.endpoint else { throw Failure.noModel }
-        let reply = try await ModelClient(endpoint, step: step).complete(
-            system: "You design social media graphics for a video channel. Short, concrete, curiosity-driven words. No emojis, no hashtags.",
-            messages: [ChatMessage(.user, prompt)], maxTokens: 2500)
-        guard let json = extractJSONObject(reply),
-              let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
-            throw Failure.invalid("the model's answer couldn't be read")
+        let chain = ModelChain(settings: settings, task: .planning, also: [.writing])
+        guard !chain.profiles.isEmpty else { throw Failure.noModel }
+        let json = try await chain.ask(step: step, system: "You design social media graphics for a video channel. Short, concrete, curiosity-driven words. No emojis, no hashtags.",
+                                       prompt: prompt, maxTokens: 2500) { reply in
+            extractJSONObject(reply).flatMap { j in
+                (try? JSONSerialization.jsonObject(with: Data(j.utf8))) != nil ? j : nil
+            }
         }
-        return obj
+        return (try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]) ?? [:]
     }
 
     /// A way to get the picture at a time: the look's own page when we can (clean,

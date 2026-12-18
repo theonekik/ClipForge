@@ -146,6 +146,8 @@ public struct FacelessPlan: Codable, Hashable, Sendable {
             let t = line.trimmingCharacters(in: .whitespaces)
             if t.hasPrefix("## ") || t.range(of: #"^Chapter\s+\d+\s*[:.-]"#, options: .regularExpression) != nil {
                 flush(); title = t.hasPrefix("## ") ? String(t.dropFirst(3)) : t
+            } else if t.hasPrefix("# ") || t.hasPrefix("TITLE:") {
+                continue   // a document title, not narration
             } else { body.append(line) }
         }
         flush()
