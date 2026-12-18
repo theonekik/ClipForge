@@ -35,7 +35,7 @@ public final class FacelessExporter {
     }
 
     /// Where an export of this project in this shape is written.
-    public static func exportURL(_ project: Project, aspect: AspectPreset, package: ProjectPackage) -> URL {
+    nonisolated public static func exportURL(_ project: Project, aspect: AspectPreset, package: ProjectPackage) -> URL {
         let safeTitle = project.title.replacingOccurrences(of: "[^A-Za-z0-9 _-]", with: "", options: .regularExpression)
         return package.exports.appendingPathComponent(
             "\(safeTitle.isEmpty ? "export" : safeTitle) \(aspect.shortLabel.replacingOccurrences(of: ":", with: "x")).mp4")

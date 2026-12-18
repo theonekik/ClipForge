@@ -49,7 +49,22 @@ extension SpeechSynthesizer {
                 .filter { seen.insert($0.title.trimmingCharacters(in: .whitespaces).lowercased()).inserted }
                 .map { VoiceOption(id: "\($0.title)#\($0.id)", name: $0.title, detail: $0.detail, group: "Popular on Fish Audio") }
             return mine + popular
+        case .elevenLabs:
+            guard let key = engine.apiKey else { return [] }
+            var request = URLRequest(url: URL(string: "https://api.elevenlabs.io/v2/voices?page_size=100")!)
+            request.timeoutInterval = 15
+            request.setValue(key, forHTTPHeaderField: "xi-api-key")
+            guard let data = try? await HTTP.send(request),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+            return (obj["voices"] as? [[String: Any]] ?? []).compactMap { v in
+                guard let id = v["voice_id"] as? String, let name = v["name"] as? String else { return nil }
+                let labels = (v["labels"] as? [String: String] ?? [:])
+                let detail = ["gender", "age", "accent", "descriptive", "use_case"].compactMap { labels[$0] }.joined(separator: " · ")
+                let mine = (v["category"] as? String).map { ["cloned", "generated", "professional"].contains($0) } ?? false
+                return VoiceOption(id: "\(name)#\(id)", name: name, detail: detail, group: mine ? "Your voices" : "ElevenLabs voices")
+            }.sorted { ($0.group == "Your voices" ? 0 : 1, $0.name) < ($1.group == "Your voices" ? 0 : 1, $1.name) }
         case .openAISpeech:
+            if engine.isLocal, !(await isRunning()) { return [] }
             if engine.baseURL?.contains("api.openai.com") == true {
                 return Self.openAIStyles.map { VoiceOption(id: $0.0, name: $0.0.capitalized, detail: $0.1, group: "OpenAI voices") }
             }
@@ -134,5 +149,16 @@ extension FishAudioTTS {
             if words.count == 2, words.allSatisfy({ $0.first?.isUppercase == true && $0.dropFirst().allSatisfy(\.isLowercase) }) { return nil }
             return PublicVoice(id: id, title: title.trimmingCharacters(in: .whitespaces), detail: tags.prefix(3).joined(separator: ", "))
         }
+    }
+}
+
+extension SpeechSynthesizer {
+    /// For a server on this Mac: is it answering?
+    public func isRunning() async -> Bool {
+        guard let base = engine.baseURL.flatMap(URL.init(string:)) else { return false }
+        var request = URLRequest(url: base.appendingPathComponent("models"))
+        request.timeoutInterval = 2
+        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        return (response as? HTTPURLResponse) != nil
     }
 }

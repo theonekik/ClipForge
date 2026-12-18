@@ -14,7 +14,13 @@ enum Thumbnails {
         return c
     }()
 
-    static func cached(_ url: URL) -> NSImage? { cache.object(forKey: url as NSURL) }
+    /// Keyed by path and modification time, so a remade file shows its new picture.
+    private static func key(_ url: URL) -> NSURL {
+        let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+        return NSURL(string: url.absoluteString + "#\(Int(date))") ?? url as NSURL
+    }
+
+    static func cached(_ url: URL) -> NSImage? { cache.object(forKey: key(url)) }
 
     static func load(_ url: URL, maxPixels: Int = 640) async -> NSImage? {
         if let hit = cached(url) { return hit }
@@ -28,7 +34,7 @@ enum Thumbnails {
         }.value
         guard let image else { return nil }
         let ns = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-        cache.setObject(ns, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
+        cache.setObject(ns, forKey: key(url), cost: image.bytesPerRow * image.height)
         return ns
     }
 }

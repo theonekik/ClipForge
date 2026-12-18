@@ -379,13 +379,13 @@ struct FacelessForm: View {
                         .help("Skip the shoot-out: the writing model writes the script on its own")
                         .disabled(r.idea.trimmingCharacters(in: .whitespaces).isEmpty)
                     Button { pitch() } label: { Label("Pitch Scripts", systemImage: "sparkles") }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.primary)
                         .keyboardShortcut(.defaultAction)
                         .disabled(r.idea.trimmingCharacters(in: .whitespaces).isEmpty)
                         .help("Up to 3 of your models pitch the video and score each other. You pick one.")
                 } else {
                     Button("Make Video") { make() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.primary)
                         .keyboardShortcut(.defaultAction)
                         .disabled(r.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -509,7 +509,7 @@ struct PitchBoard: View {
             if let note = p.notes.first { Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3) }
             Spacer(minLength: 0)
             Button { choose(p) } label: { Text("Make This One").frame(maxWidth: .infinity) }
-                .buttonStyle(.borderedProminent).controlSize(.large)
+                .buttonStyle(.primaryLarge)
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

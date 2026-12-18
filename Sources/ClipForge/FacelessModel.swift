@@ -261,6 +261,28 @@ extension AppModel {
         }
     }
 
+    /// YouTube thumbnails or an Instagram carousel, drawn from this video's own pictures.
+    func makeStills(carousel: Bool) {
+        guard let package, let catalog, let looks else { return }
+        saveNow()
+        let project = self.project, settings = self.settings
+        activity.run(carousel ? "Carousel: \(project.title)" : "Thumbnails: \(project.title)", usage: package.url) { [weak self] job in
+            job.detail = carousel ? "Planning the slides" : "Choosing words and moments"
+            let maker = StillMaker(package: package, settings: settings, looks: looks, templates: catalog)
+            let urls = carousel ? try await maker.carousel(project) : try await maker.thumbnails(project)
+            job.result = urls.first
+            self?.stillsVersion += 1
+        }
+    }
+
+    /// Stills already made for the current project.
+    func stills(carousel: Bool) -> [URL] {
+        _ = stillsVersion
+        guard let dir = package?.exports.appendingPathComponent(carousel ? "carousel" : "thumbnails") else { return [] }
+        return ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "png" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
     /// Exports already written for the current project, by shape.
     var facelessExports: [(aspect: AspectPreset, url: URL, date: Date)] {
         guard let package else { return [] }

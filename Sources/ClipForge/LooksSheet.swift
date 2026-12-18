@@ -56,10 +56,11 @@ struct LookGallery: View {
                     ForEach(["All", "Ready"] + categories, id: \.self) { c in
                         Button { category = c } label: {
                             Text(c).font(.system(size: 12, weight: category == c ? .semibold : .regular))
-                                .padding(.horizontal, 10).frame(height: 24)
-                                .background(Capsule().fill(category == c ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.08)))
+                                .foregroundStyle(category == c ? .white : .primary)
+                                .padding(.horizontal, 11).frame(height: 26)
+                                .background(Capsule().fill(category == c ? AnyShapeStyle(Theme.emberGradient) : AnyShapeStyle(Color.secondary.opacity(0.09))))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.card)
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
@@ -238,7 +239,7 @@ struct LooksSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(action: apply) { Text(buttonTitle) }
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.primary).keyboardShortcut(.defaultAction)
                     .disabled(!canApply)
             }
             .padding(14)

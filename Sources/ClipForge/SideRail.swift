@@ -73,9 +73,11 @@ private struct RailLabel: View {
             Image(systemName: icon).font(.system(size: 16, weight: selected ? .semibold : .regular))
             Text(title).font(.system(size: 10, weight: selected ? .semibold : .regular))
         }
-        .foregroundStyle(selected ? Color.primary : Color.secondary)
+        .foregroundStyle(selected ? Theme.ember : hover ? Color.primary : Color.secondary)
         .frame(width: 60, height: 50)
-        .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Color.primary.opacity(0.1) : hover ? Color.primary.opacity(0.05) : .clear))
+        .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Theme.wash : hover ? Color.primary.opacity(0.05) : .clear))
+        .scaleEffect(hover && !selected ? 1.04 : 1)
+        .animation(Theme.quick, value: hover)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
     }
@@ -99,7 +101,7 @@ struct StylesPage: View {
                     Button(action: { apply(choice) }) {
                         Label(applyTitle(choice), systemImage: "wand.and.stars")
                     }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .buttonStyle(.primaryLarge)
                     .disabled(!canApply(choice))
                 }
             }

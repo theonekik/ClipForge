@@ -120,8 +120,16 @@ struct VoiceList: View {
                 .listStyle(.inset)
                 .overlay {
                     if options.isEmpty, !model.voices.loading.contains(current.id) {
-                        ContentUnavailableView("No voices listed", systemImage: "waveform.slash",
-                                               description: Text("\(current.name) didn't return a voice list. Check its key in Settings → Voices."))
+                        if current.isLocal {
+                            ContentUnavailableView("\(current.name) isn't running", systemImage: "bolt.horizontal.circle",
+                                                   description: Text("It runs on this Mac. Open it, then reload. It must stay open while the voice is recorded."))
+                            .overlay(alignment: .bottom) {
+                                Button("Reload") { model.voices.load(current, force: true) }.buttonStyle(.soft).padding(.bottom, 40)
+                            }
+                        } else {
+                            ContentUnavailableView("No voices listed", systemImage: "waveform.slash",
+                                                   description: Text("\(current.name) didn't return a voice list. Check its key in Settings → Voices."))
+                        }
                     }
                 }
             } else {

@@ -16,19 +16,31 @@ struct HomeView: View {
         let last = items.first { $0.url.standardizedFileURL == lastURL?.standardizedFileURL } ?? items.first
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Text("ClipForge").font(.largeTitle.weight(.bold))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ClipForge").font(.system(size: 34, weight: .bold))
+                    Text("What are we making today?").font(.title3).foregroundStyle(.secondary)
+                }
                 HStack(alignment: .top, spacing: 18) {
                     Button { model.showNewVideo = true } label: {
-                        VStack(spacing: 12) {
-                            Image(systemName: "plus").font(.system(size: 40, weight: .light))
-                            Text("New Video").font(.title3.weight(.semibold))
-                            Text("From an idea or your script").font(.callout).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 10) {
+                            Image(systemName: "sparkles").font(.system(size: 26, weight: .semibold))
+                                .frame(width: 52, height: 52)
+                                .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 14))
+                            Spacer()
+                            Text("New Video").font(.title2.weight(.bold))
+                            Text("From an idea, with a script shoot-out, or from your own script")
+                                .font(.callout).opacity(0.85).fixedSize(horizontal: false, vertical: true)
                         }
-                        .frame(width: 260, height: 200)
-                        .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
-                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.tint.opacity(0.4), lineWidth: 1))
+                        .foregroundStyle(.white)
+                        .padding(20)
+                        .frame(width: 280, height: 200, alignment: .topLeading)
+                        .background(RoundedRectangle(cornerRadius: 18).fill(Theme.emberGradient))
+                        .overlay(alignment: .topTrailing) {
+                            Circle().fill(.white.opacity(0.10)).frame(width: 150).offset(x: 50, y: -60).clipped()
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.card)
                     .keyboardShortcut("n")
 
                     if let last {
@@ -48,7 +60,7 @@ struct HomeView: View {
                             }
                             .frame(width: 356)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.card)
                         .keyboardShortcut(.defaultAction)
                         .contextMenu {
                             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([last.url]) }
@@ -62,7 +74,7 @@ struct HomeView: View {
                     HStack {
                         Text("Your videos").font(.title2.weight(.semibold))
                         Spacer()
-                        Button("Open Other…") { openOther() }
+                        Button("Open Other…") { openOther() }.buttonStyle(.soft)
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 210, maximum: 260), spacing: 18, alignment: .top)], spacing: 22) {
                         ForEach(items.filter { $0.id != last?.id }) { item in
@@ -78,7 +90,7 @@ struct HomeView: View {
                         }
                     }
                 } else {
-                    Button("Open Other…") { openOther() }
+                    Button("Open Other…") { openOther() }.buttonStyle(.soft)
                 }
             }
             .padding(36)

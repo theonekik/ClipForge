@@ -17,9 +17,11 @@ public struct SpeechEngine: Codable, Hashable, Sendable, Identifiable {
         case openAISpeech
         /// Fish Audio, including your own cloned voices.
         case fishAudio
+        /// ElevenLabs, including your own cloned voices.
+        case elevenLabs
 
         /// The engines that can be added (the Apple voice is no longer offered).
-        public static var allCases: [Kind] { [.edge, .gemini, .fishAudio, .openAISpeech] }
+        public static var allCases: [Kind] { [.edge, .gemini, .fishAudio, .elevenLabs, .openAISpeech] }
 
         public var label: String {
             switch self {
@@ -28,12 +30,13 @@ public struct SpeechEngine: Codable, Hashable, Sendable, Identifiable {
             case .gemini: "Google Gemini TTS"
             case .openAISpeech: "OpenAI-compatible speech API"
             case .fishAudio: "Fish Audio"
+            case .elevenLabs: "ElevenLabs"
             }
         }
 
-        public var needsKey: Bool { self == .gemini || self == .fishAudio }
+        public var needsKey: Bool { self == .gemini || self == .fishAudio || self == .elevenLabs }
         public var hasBaseURL: Bool { self == .openAISpeech }
-        public var hasModel: Bool { self == .gemini || self == .openAISpeech || self == .fishAudio }
+        public var hasModel: Bool { self == .gemini || self == .openAISpeech || self == .fishAudio || self == .elevenLabs }
     }
 
     public var id: String
@@ -54,6 +57,9 @@ public struct SpeechEngine: Codable, Hashable, Sendable, Identifiable {
 
     public var keychainAccount: String { "speech.\(id)" }
     public var apiKey: String? { Secrets.value(account: keychainAccount, env: keyEnv) }
+
+    /// A speech server on this Mac (VoiceStudio and the like): it must be open while you narrate.
+    public var isLocal: Bool { baseURL.map { $0.contains("127.0.0.1") || $0.contains("localhost") } ?? false }
 
     /// Usable right now: enabled and, if it needs a key, has one.
     public var isReady: Bool { enabled && (!kind.needsKey || apiKey != nil) }
@@ -180,6 +186,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
                          defaultVoice: "Kore", keyEnv: "GEMINI_API_KEY"),
             SpeechEngine(id: "fish", name: "Fish Audio", kind: .fishAudio, model: "s3-pro",
                          keyEnv: "FISH_API_KEY"),
+            SpeechEngine(id: "elevenlabs", name: "ElevenLabs", kind: .elevenLabs, model: "eleven_multilingual_v2",
+                         keyEnv: "ELEVENLABS_API_KEY"),
             SpeechEngine(id: "openai", name: "OpenAI", kind: .openAISpeech, enabled: false,
                          baseURL: "https://api.openai.com/v1", model: "gpt-4o-mini-tts",
                          defaultVoice: "alloy", keyEnv: "OPENAI_API_KEY"),

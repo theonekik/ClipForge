@@ -517,7 +517,7 @@ struct ScriptStage: View {
                     model.rebuildFaceless(script: text)
                     model.stage = .pictures
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(words == 0 || (!changed && model.project.faceless?.voiceIsCurrent == true))
                 .help("Records the voice again where the words changed, then re-cuts and re-designs the shots")
@@ -1003,7 +1003,7 @@ struct DeliverPanel: View {
                 Button { model.exportFaceless() } label: {
                     Text("Export \(model.project.exportFormats.map(\.shortLabel).joined(separator: " + "))").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large)
+                .buttonStyle(.primaryLarge)
                 .disabled(model.project.faceless?.voiceIsCurrent != true)
                 if !exports.isEmpty {
                     HStack(spacing: 8) {
@@ -1015,6 +1015,12 @@ struct DeliverPanel: View {
                             .help("Show in Finder")
                     }
                     .controlSize(.small)
+                }
+
+                if !exports.isEmpty {
+                    Divider()
+                    StillsSection(model: model, carousel: false)
+                    StillsSection(model: model, carousel: true)
                 }
 
                 let moments = model.shortMoments
@@ -1146,5 +1152,44 @@ struct PendingLookBanner: View {
         .frame(maxWidth: 560, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+    }
+}
+
+/// Thumbnails or carousel slides for this video: a strip of pictures and a button to make them.
+struct StillsSection: View {
+    @Bindable var model: AppModel
+    let carousel: Bool
+
+    var body: some View {
+        let urls = model.stills(carousel: carousel)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                PanelTitle(carousel ? "Instagram carousel" : "YouTube thumbnails")
+                Spacer()
+                Button(urls.isEmpty ? "Make" : "Remake") { model.makeStills(carousel: carousel) }
+                    .buttonStyle(.soft).controlSize(.small)
+            }
+            if urls.isEmpty {
+                Text(carousel ? "6 to 8 swipeable slides that tell the video's story, 4:5."
+                              : "Three options with a few big words over the strongest moments.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(urls, id: \.self) { u in
+                            Button { NSWorkspace.shared.open(u) } label: {
+                                PosterImage(url: u, symbol: "photo")
+                                    .id("\(u.path)#\(model.stillsVersion)")
+                                    .frame(width: carousel ? 72 : 128, height: carousel ? 90 : 72)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.card)
+                            .contextMenu { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
     }
 }

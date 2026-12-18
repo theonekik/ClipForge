@@ -368,6 +368,14 @@ Spike.run { try await UsageLog.$sink.withValue(UsageLog.Sink(project: package.ur
         print(String(format: "exported %@ in %.1f s, peak app memory %.0f MB", url.path,
                      Date().timeIntervalSince(t0), MemoryProbe.footprintMB()))
 
+    case "thumbnails", "carousel":
+        // thumbnails|carousel <project>: stills from the finished video.
+        let project = try package.load()
+        let maker = StillMaker(package: package, settings: settings,
+                               looks: LookCatalog.locateRoot().map { LookCatalog(root: $0) }, templates: catalog)
+        let urls = command == "thumbnails" ? try await maker.thumbnails(project) : try await maker.carousel(project)
+        for u in urls { print(u.path) }
+
     case "write":
         // write <project> "<idea>" [--minutes 9]: writes a script into <project>/script.txt (AI calls counted for it).
         let minutes = option("--minutes").flatMap(Double.init) ?? 9

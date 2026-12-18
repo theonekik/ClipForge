@@ -8,6 +8,8 @@ import SwiftUI
 @MainActor @Observable
 final class AppModel {
     private(set) var package: ProjectPackage?
+    /// Bumped when thumbnails or carousel slides are made, so their lists refresh.
+    var stillsVersion = 0
     var project: Project { didSet { if project != oldValue { scheduleSave() } } }
     let catalog: TemplateCatalog?
     let skills: SkillCatalog

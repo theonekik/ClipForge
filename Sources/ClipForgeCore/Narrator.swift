@@ -37,6 +37,9 @@ public struct Narrator: Sendable {
                 failures.append("\(attempt.engine): not configured"); continue
             }
             guard engine.enabled else { failures.append("\(engine.name): turned off"); continue }
+            if engine.isLocal, !(await SpeechSynthesizer(engine: engine).isRunning()) {
+                failures.append("\(engine.name) isn't running. Open it, then try again"); continue
+            }
             if engine.kind.needsKey, engine.apiKey == nil {
                 failures.append("\(engine.name): no API key"); continue
             }
@@ -113,6 +116,20 @@ public struct SpeechSynthesizer: Sendable {
             try await openAISpeech(text, voice: voice ?? "alloy").write(to: url, options: .atomic)
             return url
 
+        case .elevenLabs:
+            guard let key = engine.apiKey else { throw NarrationError.failed("no API key") }
+            guard let v = voice else { throw NarrationError.failed("choose an ElevenLabs voice") }
+            let id = v.lastIndex(of: "#").map { String(v[v.index(after: $0)...]) } ?? v
+            var request = URLRequest(url: URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(id)?output_format=mp3_44100_128")!)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 180
+            request.setValue(key, forHTTPHeaderField: "xi-api-key")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "model_id": engine.model ?? "eleven_multilingual_v2"])
+            let url = base.appendingPathExtension("mp3")
+            try await HTTP.send(request).write(to: url, options: .atomic)
+            return url
+
         case .fishAudio:
             guard let key = engine.apiKey else { throw NarrationError.failed("no API key") }
             guard let title = voice else { throw NarrationError.failed("choose a Fish Audio voice") }
@@ -187,6 +204,8 @@ public struct SpeechSynthesizer: Sendable {
             }
         case .gemini:
             return Self.geminiVoices
+        case .elevenLabs:
+            return await voiceOptions(language: language).map(\.id)
         case .fishAudio:
             guard let key = engine.apiKey,
                   let all = try? await FishAudioTTS(apiKey: key, model: engine.model ?? "s3-pro").myVoices() else { return [] }
