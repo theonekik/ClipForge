@@ -309,6 +309,10 @@ struct FacelessForm: View {
     let back: () -> Void
     @State private var r = FacelessRequest()
     @State private var look: LookChoice?
+    @State private var pitches: [ScriptShootout.Pitch]?
+    @State private var writers: [ModelProfile] = []
+    @State private var pitchStatus: String?
+    @State private var pitchTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -370,7 +374,61 @@ struct FacelessForm: View {
                 Text("Voice, shots and pictures are made on this Mac; only the writing and shot design call your models.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Make Video") {
+                if r.source == .idea {
+                    Button("Write Directly") { make() }
+                        .help("Skip the shoot-out: the writing model writes the script on its own")
+                        .disabled(r.idea.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button { pitch() } label: { Label("Pitch Scripts", systemImage: "sparkles") }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(r.idea.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .help("Up to 3 of your models pitch the video and score each other. You pick one.")
+                } else {
+                    Button("Make Video") { make() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(r.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(.horizontal, 24).padding(.vertical, 14)
+        }
+        .overlay {
+            if pitches != nil || pitchStatus != nil {
+                PitchBoard(pitches: pitches ?? [], status: pitchStatus) { chosen in
+                    r.pitch = chosen
+                    r.pitchWriter = writers.first { ScriptShootout.key($0) == chosen.profileID }
+                    if r.title.trimmingCharacters(in: .whitespaces).isEmpty { r.title = chosen.title }
+                    pitches = nil
+                    make()
+                } back: {
+                    pitchTask?.cancel(); pitches = nil; pitchStatus = nil
+                }
+                .background(.background)
+            }
+        }
+        .onAppear { r = model.newFacelessRequest(); look = .ready(r.look) }
+    }
+
+    private func pitch() {
+        pitchStatus = "Finding your writers"
+        pitchTask = Task {
+            let shootout = ScriptShootout(settings: model.settings)
+            writers = await shootout.contenders()
+            do {
+                let lookName = model.looks?.look(r.look)?.name ?? ""
+                let result = try await shootout.run(.init(idea: r.idea, minutes: r.minutes, audience: model.channel.audience,
+                                                          lookName: lookName), profiles: writers) { s in
+                    await MainActor.run { if !s.contains("couldn't") { pitchStatus = s } }
+                }
+                if !Task.isCancelled { pitches = result; pitchStatus = nil }
+            } catch {
+                pitchStatus = nil
+                if !Task.isCancelled { model.errorMessage = "The shoot-out didn't work: \(error)" }
+            }
+        }
+    }
+
+    private func make() {
                     var req = r
                     if case .ready(let id) = look { req.look = id }
                     let studio: Studio.Style? = if case .studio(let s) = look { s } else { nil }
@@ -381,18 +439,98 @@ struct FacelessForm: View {
                             model.makeStudioLook(studio, useIt: true)
                         }
                     }
-                }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(r.source == .idea ? r.idea.trimmingCharacters(in: .whitespaces).isEmpty
-                              : r.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(.horizontal, 24).padding(.vertical, 14)
-        }
-        .onAppear { r = model.newFacelessRequest(); look = .ready(r.look) }
     }
 
     private func shape(_ a: AspectPreset) -> Binding<Bool> {
         Binding(get: { r.formats.contains(a) },
                 set: { on in if on { if !r.formats.contains(a) { r.formats.append(a) } } else if r.formats.count > 1 { r.formats.removeAll { $0 == a } } })
+    }
+}
+
+/// The shoot-out's result: each pitch with its scores, hook and plan. Pick one to make it.
+struct PitchBoard: View {
+    let pitches: [ScriptShootout.Pitch]
+    let status: String?
+    let choose: (ScriptShootout.Pitch) -> Void
+    let back: () -> Void
+    @State private var hovered: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Button(action: back) { Image(systemName: "chevron.left") }.buttonStyle(.borderless)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Script shoot-out").font(.title2.bold())
+                    Text(status ?? "Each model scored the others without knowing whose pitch was whose. Pick the one to make.")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if status != nil { ProgressView().controlSize(.small) }
+            }
+            if status != nil {
+                HStack(spacing: 14) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 14).fill(Color.secondary.opacity(0.08))
+                            .overlay(ProgressView())
+                    }
+                }
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(Array(pitches.enumerated()), id: \.element.id) { i, p in card(p, best: i == 0 && pitches.count > 1) }
+                }
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func card(_ p: ScriptShootout.Pitch, best: Bool) -> some View {
+        let on = hovered == p.id
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(p.modelName).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                if best { Text("Top score").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 3).background(Capsule().fill(Color.accentColor)) }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(p.judges > 0 ? String(format: "%.1f", p.score.total) : "–").font(.system(size: 30, weight: .bold).monospacedDigit())
+                Text("/ 10").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Text(p.title).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+            if p.judges > 0 {
+                VStack(spacing: 5) {
+                    bar("Hook", p.score.hook); bar("Keeps watching", p.score.retention)
+                    bar("Clear when heard", p.score.clarity); bar("Accurate", p.score.accuracy)
+                }
+            }
+            Text("“\(p.hook)”").font(.system(size: 12)).italic().foregroundStyle(.secondary).lineLimit(5)
+            Text(p.chapters.map(\.title).joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(3)
+            if let note = p.notes.first { Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3) }
+            Spacer(minLength: 0)
+            Button { choose(p) } label: { Text("Make This One").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.secondary.opacity(on ? 0.1 : 0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(best ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.06), lineWidth: best ? 2 : 1))
+        .scaleEffect(on ? 1.01 : 1)
+        .animation(.spring(duration: 0.25), value: on)
+        .onHover { hovered = $0 ? p.id : nil }
+    }
+
+    private func bar(_ label: String, _ v: Double) -> some View {
+        HStack(spacing: 8) {
+            Text(label).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 100, alignment: .leading)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.secondary.opacity(0.15))
+                    Capsule().fill(Color.accentColor.gradient).frame(width: g.size.width * v / 10)
+                }
+            }
+            .frame(height: 5)
+            Text(String(format: "%.0f", v)).font(.system(size: 11).monospacedDigit()).frame(width: 16, alignment: .trailing)
+        }
     }
 }

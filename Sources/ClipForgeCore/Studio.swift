@@ -55,6 +55,17 @@ public enum Studio {
         public var guide: URL            // STYLE.md or SKILL.md
         public var folder: URL
         public var poster: URL?
+
+        /// The shapes the original style was made for, from its guide: ["9:16"], ["16:9"] or both.
+        /// (Every look Studio builds is checked in both shapes.) Read once, in `styles()`.
+        public var madeFor: [String] = []
+
+        static func shapes(in guide: URL) -> [String] {
+            guard let text = try? String(contentsOf: guide, encoding: .utf8).lowercased() else { return [] }
+            let tall = ["9:16", "vertical", "shorts", "reels", "tiktok", "portrait"].contains { text.contains($0) }
+            let wide = ["16:9", "landscape", "widescreen", "long-form", "long form"].contains { text.contains($0) }
+            return (wide ? ["16:9"] : []) + (tall ? ["9:16"] : [])
+        }
     }
 
     /// Every style Studio can make a look from.
@@ -90,6 +101,7 @@ public enum Studio {
         }
         out += StyleLibrary.importedStyles()
         let hidden = StyleLibrary.hidden()
+        for i in out.indices { out[i].madeFor = Style.shapes(in: out[i].guide) }
         return out.filter { !hidden.contains($0.id) }.sorted { ($0.category, $0.name) < ($1.category, $1.name) }
     }
 

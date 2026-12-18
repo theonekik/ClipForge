@@ -86,6 +86,9 @@ struct FacelessRequest {
     var captions = CaptionSettings.Style.pop
     var music = "look"
     var voice: VoiceChoice?
+    /// The shoot-out pitch you picked, and the model that wrote it.
+    var pitch: ScriptShootout.Pitch?
+    var pitchWriter: ModelProfile?
 }
 
 extension AppModel {
@@ -115,8 +118,11 @@ extension AppModel {
             var title = r.title.trimmingCharacters(in: .whitespaces)
             var script = r.script
             if r.source == .idea {
-                let written = try await ScriptWriter(settings: settings).write(
-                    .init(idea: r.idea, minutes: r.minutes, audience: channel.audience, lookName: look.name)) { s in
+                let writer = r.pitchWriter.map { ScriptWriter(profile: $0) } ?? ScriptWriter(settings: settings)
+                let written = try await writer.write(
+                    .init(idea: r.idea, minutes: r.minutes, audience: channel.audience, lookName: look.name),
+                    outline: r.pitch.map { ScriptWriter.Outline(title: $0.title, chapters: $0.chapters) },
+                    hook: r.pitch?.hook) { s in
                         await MainActor.run { self.busyStatus = s }
                     }
                 script = written.script

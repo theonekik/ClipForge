@@ -17,10 +17,13 @@ public struct ScriptWriter: Sendable {
 
     public let profile: ModelProfile?
     public init(settings: AppSettings) { profile = settings.model(for: .writing) ?? settings.model(for: .planning) }
+    /// Writes with a chosen model (the shoot-out's winner).
+    public init(profile: ModelProfile?) { self.profile = profile }
 
     public static let wordsPerMinute = 150.0
 
-    public func write(_ r: Request, status: @Sendable (String) async -> Void = { _ in }) async throws -> (title: String, script: String) {
+    public func write(_ r: Request, outline given: Outline? = nil, hook: String? = nil,
+                      status: @Sendable (String) async -> Void = { _ in }) async throws -> (title: String, script: String) {
         guard let profile, profile.isReady, let endpoint = profile.endpoint else {
             throw ExplainerGenerator.Failure.noModel("script writing")
         }
@@ -34,6 +37,15 @@ public struct ScriptWriter: Sendable {
         """
         // Short videos: one pass.
         if r.minutes <= 2.5 {
+            if let given, let hook {
+                await status("Writing the script")
+                let reply = try await client.complete(system: style, messages: [ChatMessage(.user, """
+                Write a \(words)-word narration titled "\(given.title)" about: \(r.idea)
+                It must open with exactly this hook: \(hook)
+                Narration only, in plain paragraphs.
+                """)], maxTokens: words * 3 + 400)
+                return (given.title, Self.clean(reply))
+            }
             await status("Writing the script")
             let reply = try await client.complete(system: style, messages: [ChatMessage(.user, """
             Write a \(words)-word narration about: \(r.idea)
@@ -43,6 +55,8 @@ public struct ScriptWriter: Sendable {
         }
         // Long videos: outline, then each chapter.
         let chapterCount = max(3, min(12, Int((r.minutes * 1.2).rounded())))
+        let outline: Outline
+        if let given, !given.chapters.isEmpty { outline = given } else {
         await status("Outlining \(chapterCount) chapters")
         let outlineReply = try await client.complete(system: style, messages: [ChatMessage(.user, """
         Plan a \(Int(r.minutes))-minute video about: \(r.idea)
@@ -50,8 +64,10 @@ public struct ScriptWriter: Sendable {
         with \(chapterCount) chapters. Chapter 1 is the hook and the promise; the last chapter pays it off.
         """)], maxTokens: 1500)
         guard let json = extractJSONObject(outlineReply), let data = json.data(using: .utf8),
-              let outline = try? JSONDecoder().decode(Outline.self, from: data), !outline.chapters.isEmpty else {
+              let made = try? JSONDecoder().decode(Outline.self, from: data), !made.chapters.isEmpty else {
             throw ExplainerGenerator.Failure.invalid("no outline in the reply")
+        }
+        outline = made
         }
         let per = max(80, words / outline.chapters.count)
         var parts: [String] = []
@@ -62,7 +78,7 @@ public struct ScriptWriter: Sendable {
             Video: \(outline.title). Outline: \(outline.chapters.enumerated().map { "\($0.offset + 1). \($0.element.title): \($0.element.points)" }.joined(separator: " "))
             \(before)
             Write chapter \(i + 1), "\(ch.title)" (\(ch.points)), about \(per) words of narration in plain paragraphs. \
-            \(i == 0 ? "Start with the hook." : "Carry on from the chapter before without repeating it.") \
+            \(i == 0 ? (hook.map { "Open with exactly this hook, then continue: \($0)" } ?? "Start with the hook.") : "Carry on from the chapter before without repeating it.") \
             \(i == outline.chapters.count - 1 ? "Close the video." : "End on a line that pulls into the next chapter.") Narration only, no heading.
             """)], maxTokens: per * 3 + 300)
             parts.append("## \(ch.title)\n\n" + Self.clean(reply))
@@ -70,10 +86,14 @@ public struct ScriptWriter: Sendable {
         return (outline.title, parts.joined(separator: "\n\n"))
     }
 
-    struct Outline: Decodable {
-        struct Chapter: Decodable { var title: String; var points: String }
-        var title: String
-        var chapters: [Chapter]
+    public struct Outline: Decodable, Hashable, Sendable {
+        public struct Chapter: Decodable, Hashable, Sendable {
+            public var title: String; public var points: String
+            public init(title: String, points: String) { self.title = title; self.points = points }
+        }
+        public var title: String
+        public var chapters: [Chapter]
+        public init(title: String, chapters: [Chapter]) { self.title = title; self.chapters = chapters }
     }
 
     /// Models sometimes answer in JSON even when asked for plain text

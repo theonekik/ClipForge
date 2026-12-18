@@ -72,7 +72,8 @@ struct LookGallery: View {
                             ForEach(shownReady) { look in
                                 Button { choice = .ready(look.id) } label: {
                                     LookCard(name: look.name, detail: look.mode == .studio ? "Made in Studio" : look.category,
-                                             poster: model.looks?.poster(look.id), selected: choice == .ready(look.id))
+                                             poster: model.looks?.poster(look.id), selected: choice == .ready(look.id),
+                                             shapes: ["16:9", "9:16"])
                                 }
                                 .buttonStyle(.plain).help(look.summary)
                                 .contextMenu {
@@ -97,7 +98,7 @@ struct LookGallery: View {
                             ForEach(shownStyles) { s in
                                 Button { choice = .studio(s) } label: {
                                     LookCard(name: s.name, detail: s.category, poster: s.poster,
-                                             selected: choice == .studio(s), symbol: Self.symbol(s))
+                                             selected: choice == .studio(s), symbol: Self.symbol(s), shapes: s.madeFor)
                                 }
                                 .buttonStyle(.plain).help(s.summary)
                                 .contextMenu {
@@ -320,17 +321,42 @@ struct LookCard: View {
     let poster: URL?
     let selected: Bool
     var symbol = "paintpalette"
+    /// Shape badges over the picture ("16:9", "9:16").
+    var shapes: [String] = []
+    @State private var hover = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Rectangle().fill(Color.secondary.opacity(0.12))
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .overlay { PosterImage(url: poster, symbol: symbol) }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: selected ? 3 : 0))
+                .overlay(alignment: .bottomLeading) {
+                    if !shapes.isEmpty {
+                        HStack(spacing: 4) {
+                            ForEach(shapes, id: \.self) { s in
+                                HStack(spacing: 3) {
+                                    RoundedRectangle(cornerRadius: 1.5).strokeBorder(.white, lineWidth: 1.2)
+                                        .frame(width: s == "9:16" ? 6 : 10, height: s == "9:16" ? 10 : 6)
+                                    Text(s).font(.system(size: 9, weight: .semibold).monospacedDigit()).fixedSize()
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5).padding(.vertical, 3)
+                                .background(Capsule().fill(.black.opacity(0.55)))
+                            }
+                        }
+                        .padding(6)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Color.accentColor : Color.primary.opacity(hover ? 0.25 : 0.06),
+                                                                          lineWidth: selected ? 3 : 1))
+                .shadow(color: .black.opacity(hover ? 0.18 : 0.05), radius: hover ? 12 : 3, y: hover ? 6 : 2)
+                .scaleEffect(hover ? 1.02 : 1)
+                .animation(.spring(duration: 0.25, bounce: 0.2), value: hover)
             Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1)
             Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
         }
         .contentShape(Rectangle())
+        .onHover { hover = $0 }
     }
 }

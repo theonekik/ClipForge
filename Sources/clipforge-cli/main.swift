@@ -131,6 +131,25 @@ if args.first == "voices", args.count >= 2 {
     }
     exit(0)
 }
+if args.first == "shootout", args.count >= 2 {
+    // shootout "<idea>" [--minutes 9]: models pitch and score each other.
+    Spike.run {
+        let settings = AppSettings.load()
+        let s = ScriptShootout(settings: settings)
+        let who = await s.contenders()
+        print("contenders: " + who.map(\.name).joined(separator: ", "))
+        let t0 = Date()
+        let pitches = try await s.run(.init(idea: args[1], minutes: option("--minutes").flatMap(Double.init) ?? 9), profiles: who) { print("  \($0)") }
+        for p in pitches {
+            print(String(format: "\n%.1f  %@  [%@]  hook %.0f · retention %.0f · clarity %.0f · accuracy %.0f", p.score.total, p.title, p.modelName,
+                         p.score.hook, p.score.retention, p.score.clarity, p.score.accuracy))
+            print("   " + p.hook.prefix(160))
+            for n in p.notes { print("   - " + n) }
+        }
+        print(String(format: "\n%.0f s", Date().timeIntervalSince(t0)))
+    }
+    exit(0)
+}
 if args.first == "import-style" {
     // import-style <zip or folder> …: adds the style skills in them to Studio.
     for path in args.dropFirst() {
