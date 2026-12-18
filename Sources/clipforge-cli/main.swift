@@ -93,6 +93,18 @@ if args.first == "studio-improve" {
     }
     exit(0)
 }
+if args.first == "list-models" {
+    // list-models <profile id>: the models that provider offers.
+    guard args.count >= 2, let endpoint = settings.model(args[1])?.endpoint else { print("usage: list-models <profile id>"); exit(2) }
+    Spike.run {
+        let all = try await ModelClient(endpoint).availableModels()
+        for m in all where m.vision || args.contains("--all") {
+            print(m.id + (m.vision ? (m.visionKnown ? "  [vision]" : "  [vision, by name]") : ""))
+        }
+        print("\(all.filter(\.vision).count) vision models of \(all.count)")
+    }
+    exit(0)
+}
 if args.first == "cleanup" {
     // clipforge cleanup [--dry-run] [extra project…]: removes files ClipForge can make again.
     let extra = args.dropFirst(1).filter { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: $0) }

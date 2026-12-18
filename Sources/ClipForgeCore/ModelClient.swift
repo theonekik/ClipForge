@@ -70,6 +70,118 @@ public struct ModelClient: Sendable {
     public var jsonMode = true
     public init(_ endpoint: ModelEndpoint) { self.endpoint = endpoint }
 
+    /// A model a provider offers, and whether it takes images.
+    public struct Offered: Sendable, Hashable {
+        public var id: String
+        public var vision: Bool
+        /// True when the provider said so; false when guessed from the name.
+        public var visionKnown: Bool
+    }
+
+    /// The models this provider offers for chat, from its `/models` list
+    /// (embedding, reranking, safety and speech models left out). Vision comes
+    /// from the provider's own data where it gives it (OpenRouter, Ollama,
+    /// Anthropic and Gemini models all take images), else from the name.
+    public func availableModels() async throws -> [Offered] {
+        var request: URLRequest
+        switch endpoint.kind {
+        case .anthropic:
+            request = URLRequest(url: URL(string: endpoint.baseURL.appendingPathComponent("v1/models").absoluteString + "?limit=1000")!)
+            request.setValue(endpoint.apiKey, forHTTPHeaderField: "x-api-key")
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        case .openAICompatible:
+            request = URLRequest(url: endpoint.baseURL.appendingPathComponent("models"))
+            if let key = endpoint.apiKey { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        }
+        request.timeoutInterval = 30
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw ModelError.http(status, String(decoding: data.prefix(300), as: UTF8.self)) }
+        let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let list = (obj?["data"] as? [[String: Any]]) ?? (obj?["models"] as? [[String: Any]]) ?? []
+        let host = endpoint.baseURL.host ?? ""
+        let allVision = endpoint.kind == .anthropic || host.contains("googleapis")
+        var out: [String: Offered] = [:]
+        for m in list {
+            guard var id = (m["id"] as? String) ?? (m["name"] as? String) else { continue }
+            if id.hasPrefix("models/") { id = String(id.dropFirst(7)) }
+            guard Self.isChatModel(id) else { continue }
+            // OpenRouter: architecture.input_modalities; some servers: capabilities / modalities.
+            let arch = m["architecture"] as? [String: Any]
+            let inputs = (arch?["input_modalities"] as? [String]) ?? (m["input_modalities"] as? [String])
+                ?? (m["modalities"] as? [String]) ?? (m["capabilities"] as? [String])
+            if let inputs {
+                out[id] = Offered(id: id, vision: inputs.contains { $0 == "image" || $0 == "vision" }, visionKnown: true)
+            } else if allVision {
+                out[id] = Offered(id: id, vision: !id.contains("embedding") && !id.contains("aqa"), visionKnown: true)
+            } else {
+                out[id] = Offered(id: id, vision: Self.looksVisual(id), visionKnown: false)
+            }
+        }
+        // Providers that don't say (NVIDIA, local servers): look the model up in
+        // OpenRouter's public catalog, which lists what each model takes in.
+        if out.values.contains(where: { !$0.visionKnown }), let catalog = await Self.publicCatalog() {
+            for (id, m) in out where !m.visionKnown {
+                if let v = catalog[Self.catalogKey(id)] { out[id] = Offered(id: id, vision: v, visionKnown: true) }
+            }
+        }
+        return out.values.sorted { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
+    }
+
+    /// "nvidia/Nemotron-3.5-Super-VL:free" → "nemotron-3.5-super-vl".
+    static func catalogKey(_ id: String) -> String {
+        var s = id.lowercased()
+        if let slash = s.lastIndex(of: "/") { s = String(s[s.index(after: slash)...]) }
+        if let colon = s.firstIndex(of: ":") { s = String(s[..<colon]) }
+        for suffix in ["-preview", "-instruct", "-it", "-latest"] where s.hasSuffix(suffix) { s = String(s.dropLast(suffix.count)) }
+        return s
+    }
+
+    /// Model name → takes images, from OpenRouter's public model list (no key needed). Fetched once.
+    static func publicCatalog() async -> [String: Bool]? {
+        if let cached = await CatalogCache.shared.value { return cached }
+        guard let url = URL(string: "https://openrouter.ai/api/v1/models") else { return nil }
+        var request = URLRequest(url: url); request.timeoutInterval = 20
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = obj["data"] as? [[String: Any]] else { return nil }
+        var map: [String: Bool] = [:]
+        for m in list {
+            guard let id = m["id"] as? String,
+                  let inputs = (m["architecture"] as? [String: Any])?["input_modalities"] as? [String] else { continue }
+            let key = catalogKey(id)
+            map[key] = (map[key] ?? false) || inputs.contains("image")
+        }
+        await CatalogCache.shared.set(map)
+        return map
+    }
+
+    actor CatalogCache {
+        static let shared = CatalogCache()
+        var value: [String: Bool]?
+        func set(_ v: [String: Bool]) { value = v }
+    }
+
+    static func isChatModel(_ id: String) -> Bool {
+        let s = id.lowercased()
+        let skip = ["embed", "rerank", "retriever", "guard", "safety", "reward", "tts", "asr", "whisper", "parakeet",
+                    "canary", "riva", "clip", "parse", "ocdr", "nv-yolox", "paddle", "dall-e", "image-gen", "moderation",
+                    "transcribe", "audio", "speech", "sdxl", "stable-diffusion", "flux", "cosmos-predict", "detector",
+                    "-live", "live-", "lyria", "genie", "nano-banana", "imagen", "veo-", "robotics", "translate", "gliner",
+                    "starcoder", "calibration", "pii"]
+        return !skip.contains { s.contains($0) }
+    }
+
+    /// A guess from the name: does this model take images?
+    public static func looksVisual(_ id: String) -> Bool {
+        let s = id.lowercased()
+        if s.range(of: #"(^|[-_/.:])vl([-_/.:0-9]|$)"#, options: .regularExpression) != nil { return true }
+        return ["vision", "vlm", "llava", "llama-4", "llama4", "gemma-3", "gemma3", "gemma-4", "pixtral", "gemini", "claude",
+                "gpt-4o", "gpt-4.1", "gpt-5", "o3", "o4", "multimodal", "kimi-k2.5", "omni", "minicpm-v", "moondream",
+                "internvl", "glm-4.5v", "glm-4.6v", "nemotron-nano-12b-v2-vl", "mistral-small-3", "mistral-medium-3"]
+            .contains { s.contains($0) }
+    }
+
     public func complete(system: String, messages: [ChatMessage], maxTokens: Int = 1500,
                          json: Bool = true) async throws -> String {
         var request: URLRequest

@@ -206,7 +206,34 @@ struct ModelEditor: View {
                 ForEach(ModelProfile.Kind.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             TextField("Server", text: $profile.baseURL)
-            TextField("Model", text: $profile.model)
+            HStack {
+                TextField("Model", text: $profile.model)
+                Menu {
+                    if available.isEmpty {
+                        Text(listStatus.isEmpty ? (offered.isEmpty ? "No list yet" : "No vision models listed") : listStatus)
+                    }
+                    ForEach(groupedModels, id: \.0) { group, ids in
+                        Section(group) {
+                            ForEach(ids, id: \.self) { id in
+                                Button {
+                                    choose(id)
+                                } label: {
+                                    if id == profile.model { Label(id, systemImage: "checkmark") } else { Text(id) }
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Toggle("Vision Models Only", isOn: $visionOnly)
+                    Button("Refresh List") { Task { await loadModels() } }
+                } label: {
+                    Text(available.isEmpty ? "Choose" : "\(available.count) \(visionOnly ? "vision " : "")models")
+                }
+                .fixedSize()
+            }
+            if !listStatus.isEmpty, available.isEmpty {
+                Text(listStatus).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
             Toggle("Accepts images (vision)", isOn: $profile.vision)
             Toggle("Needs an API key", isOn: $profile.needsKey)
             if profile.needsKey {
@@ -218,6 +245,7 @@ struct ModelEditor: View {
                 Spacer()
                 Button("Delete", role: .destructive, action: onDelete).buttonStyle(.borderless)
             }
+            .task(id: profile.baseURL + (profile.isReady ? "+" : "")) { if profile.isReady { await loadModels() } }
         } header: {
             HStack {
                 Text(profile.name)
@@ -225,6 +253,46 @@ struct ModelEditor: View {
                 Spacer()
                 Circle().fill(profile.isReady ? Color.green : Color.secondary.opacity(0.4)).frame(width: 7, height: 7)
             }
+        }
+    }
+
+    @State private var offered: [ModelClient.Offered] = []
+    /// Only models that take images: ClipForge needs vision for shot design and review.
+    @State private var visionOnly = true
+    private var available: [String] {
+        offered.filter { !visionOnly || $0.vision }.map(\.id)
+    }
+    @State private var listStatus = ""
+
+    /// Models by maker ("nvidia/…", "meta/…"), the maker's name as the heading.
+    private var groupedModels: [(String, [String])] {
+        let groups = Dictionary(grouping: available) { id in id.contains("/") ? String(id.split(separator: "/")[0]) : "Models" }
+        return groups.keys.sorted().map { ($0, groups[$0]!) }
+    }
+
+    private func choose(_ id: String) {
+        let oldShort = profile.model.split(separator: "/").last.map(String.init) ?? profile.model
+        profile.model = id
+        profile.vision = offered.first { $0.id == id }?.vision ?? ModelClient.looksVisual(id)
+        // Keep the name in step with the model when it was named after it.
+        let host = URL(string: profile.baseURL)?.host ?? ""
+        let provider = host.contains("nvidia") ? "NVIDIA" : host.contains("openrouter") ? "OpenRouter"
+            : host.contains("google") ? "Google" : host.contains("anthropic") ? "Anthropic" : host.contains("openai") ? "OpenAI" : ""
+        let short = id.split(separator: "/").last.map(String.init) ?? id
+        if profile.name.isEmpty || profile.name.lowercased().contains(oldShort.lowercased().prefix(8))
+            || profile.name.lowercased().contains("nemotron") || profile.name.hasPrefix("Custom model") {
+            profile.name = provider.isEmpty ? short : "\(short) (\(provider))"
+        }
+    }
+
+    private func loadModels() async {
+        guard let endpoint = profile.endpoint else { listStatus = "Bad server address"; return }
+        listStatus = "Loading the list…"
+        do {
+            offered = try await ModelClient(endpoint).availableModels()
+            listStatus = offered.isEmpty ? "This server lists no models." : ""
+        } catch {
+            listStatus = "Couldn't load the list: \(error)"
         }
     }
 
