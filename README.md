@@ -1,6 +1,8 @@
 # ClipForge
 
-A native macOS app for explainer, talking-head and hybrid videos. Template-driven, local-first, model-agnostic.
+A native macOS app for faceless, explainer and talking-head videos. Local-first, model-agnostic.
+
+**Continuing development? Start with [HANDOFF.md](HANDOFF.md) and [AGENTS.md](AGENTS.md).**
 
 - Architecture: [docs/architecture-proposal.md](docs/architecture-proposal.md)
 - Phase 0 results: [docs/phase-0-results.md](docs/phase-0-results.md)
