@@ -148,6 +148,31 @@ App icon redrawn from the owner's reference ("Glossy ClipForge Studio Icon"): ar
 
 New videos default to 1 minute (`FacelessRequest.minutes`, `ChannelPreset.minutes`, CLI `--minutes` defaults). A saved channel preset still at 9 minutes is moved to 1 once (`AppSettings.defaultsVersion` = 1), so a later deliberate 9 is kept.
 
+## 7a. NEXT: interface restyle to the owner's reference (planned, NOT yet approved)
+
+Reference images: [docs/design/reference-dashboard.png](docs/design/reference-dashboard.png) (whole-app look) and [docs/design/reference-icon.png](docs/design/reference-icon.png) (icon, already done in 0.6.1). The owner asked on 2026-12-18 how feasible it is; the answer was "very doable, a few hours, two steps". **Before starting, get the owner's answers to the open questions below.**
+
+Open questions for the owner:
+1. Rename the app to **"ClipForge Studio"** (window title, Home header, menus, `CFBundleName`/`CFBundleDisplayName`)? Keep the bundle id `app.clipforge.ClipForge` either way (Keychain trust and settings depend on it).
+2. Go ahead with both steps?
+
+### Step 1: theme across the whole app
+- `Theme.swift`: new palette. Background deep violet/near-black indigo (≈ #120826 → #0B0618), panels slightly lighter violet (≈ #1C1035) with 1 px violet-tinted borders, accent gradient orange → magenta → violet (≈ #FF8A1F → #E040C8 → #7B3BFF, as in the icon ring), amber #FFB020 for highlights, green for "Ready"/"Rendered". Keep `.primary` (now the orange-violet gradient with glow on hover), `.soft`, `.card` names so callers don't change; selected rail item = warm orange-brown fill (see Home in the mockup).
+- Window background: soft orange/violet diagonal glow in the top-right of the content area (as in the mockup header), drawn once (a gradient, not an image) to keep memory low.
+- Side rail (`SideRail.swift`, `ContentView.swift`): labelled rail like the mockup: Home, Projects, Styles, Templates, divider, + Create; bottom: status pill ("Ready · Local + Cloud": green dot when a model and voice are set up, amber when something needs attention; click opens Settings → Models) and Settings. The open video stays as a tile in the rail.
+- Dark appearance is the default (`.preferredColorScheme(.dark)` unless the user picks otherwise); keep a light variant usable (AGENTS.md: light and dark).
+- Apply to the faceless workspace, sheets and Settings via the shared styles only; don't restyle view by view.
+
+### Step 2: new Home (`HomeView.swift`)
+- Header: app icon (the artwork) + "ClipForge **Studio**" (white + orange) + one-line tagline in violet ("Create explainer, talking head and animated videos — fast and easy").
+- "Start a New Video": 5 cards with an icon, title and one line; hover lifts, first card highlighted orange. Map to what exists: Explainer/Faceless video (New Video sheet, faceless), Talking Head (talking-head flow), Whiteboard (New Video with the studio-whiteboard look), Diagram Animation and Data Story (New Video with a matching explainer template or style preset). No new engines.
+- "Quick Start": a row of 4 cards using **real style posters/previews** (`StylePosters`, built looks' `poster.png`) with a duration badge (0:45, 1:00…); click = New Video in This Style with that length. "View All Templates →" opens the Styles page.
+- "Recent Projects": list rows with thumbnail (`ProjectPicture`), title, kind · shape (16:9 / 9:16), relative time, badge (Draft grey / Rendered green when an export exists), ••• menu (Open, Show in Finder, Move to Trash via the existing `TrashButton` logic); "Open Project…" button on the right.
+- Differences from the mockup on purpose: no account/avatar button (ClipForge has no accounts); Quick Start shows real previews, not illustrations; cards map to existing video kinds.
+
+### Checks for this work
+AGENTS.md rules apply: build, dev-sign, `swift test`, screenshot Home, Styles, a faceless video (each stage), Settings, in dark and light; memory at rest still ≈40–80 MB; no Keychain prompt. Then bump to 0.7.0, tag, push, install, and send the owner screenshots.
+
 ## 7. Roadmap (owner-approved, not built yet)
 
 In the owner's priority order:
