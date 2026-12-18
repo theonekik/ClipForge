@@ -1,6 +1,6 @@
 # ClipForge handoff
 
-Everything another coding agent (Codex, Antigravity, Claude Code, anyone) needs to continue ClipForge development. Last updated 2026-12-18 at **v0.6.0** (branch `faceless/redesign`).
+Everything another coding agent (Codex, Antigravity, Claude Code, anyone) needs to continue ClipForge development. Last updated 2026-12-18 at **v0.6.1 (in progress, not yet tested or tagged)** (branch `faceless/redesign`).
 
 Read this file, then [AGENTS.md](AGENTS.md) for the working rules. The rules are not optional: several of them exist because of bugs the owner hit.
 
@@ -129,16 +129,20 @@ Known issues and notes:
 - The ready look "Clean motion" has no poster image.
 - If a shot-design batch fails on every model, those shots keep their rule-based filler design. The video still renders; the user can press Redesign.
 
-## 6. Studio depends on Claude Code
+## 6. Studio style builders (0.6.1)
 
-`Studio.makeLook` and `Studio.improve` run the `claude` CLI (`-p <prompt> --output-format stream-json --permission-mode acceptEdits`), found by `Studio.claudePath`. Without a Claude plan, building a **new** Studio look fails with `StudioError.noClaude` or an auth error. Everything else in the app works without Claude.
+`StudioBuilder.swift` decides who builds a new Studio look, in this order: the builder chosen in **Settings → Models → "Builds new styles"** (plus "Style builder model"), then Claude Code, Antigravity, Codex, then API models (planning/writing task models first, then every other ready non-local provider, e.g. NVIDIA `stepfun-ai/step-5-preview`). If one fails (not installed, out of plan, signed out, error), the next takes over; the job detail shows who is working. Settings fields: `studioBuilder` (model profile id), `studioBuilderModel` (optional).
 
-To support Codex or another agent CLI, add an agent abstraction in `Studio.swift`:
-- a `StudioAgent` enum (claude, codex, …) with the executable path and argument builder (`codex exec --full-auto "<prompt>"` for Codex, run with the look folder as working directory),
-- a stream parser per agent (Claude emits stream-json; for Codex, read plain stdout and rely on the files written),
-- a Settings → Studio picker.
+- Agents (`Studio.round`): Claude Code `claude -p … --output-format stream-json --permission-mode acceptEdits`; Antigravity `agy -p … --mode accept-edits --output-format stream-json --settings <allow-list JSON>` (its headless mode blocks most shell, so the style folder is copied into `style/` and removed after); Codex `codex exec --sandbox workspace-write --skip-git-repo-check -C <dir>`. The owner's Codex plan is out until 2027-01-13.
+- API models (`Studio.apiRound`): brief, style guide and reference look are inlined in one prompt; the model answers with `=== FILE: name === … === END ===` blocks (or `=== COPY: engine.js ===`), parsed by `Studio.parseFiles`. 900 s limit, 32k tokens.
+- The checks (render both shapes, near-empty-frame check, poster) are unchanged and builder-neutral.
+- Test hooks: `CLIPFORGE_STUDIO_BUILDER=antigravity[@model]` picks the builder; `CLIPFORGE_STUDIO_ONLY=1` tries only that one. CLI: `studio-look … [--model m]`, `studio-improve`.
 
-The brief and the checks (render in both shapes, near-empty-frame check) are agent-neutral and can stay.
+**Still to verify (testing was held to the end on 2026-12-18):** build one Studio look with each builder (Chalkboard was the planned test style): Claude Code, Antigravity, NVIDIA step-5 API; the Settings picker lists the agents and their models; the Looks sheet footnote and "X builds the look" text show the right builder; `swift test`; then install, tag v0.6.1 and push.
+
+### 1-minute default (0.6.1)
+
+New videos default to 1 minute (`FacelessRequest.minutes`, `ChannelPreset.minutes`, CLI `--minutes` defaults). A saved channel preset still at 9 minutes is moved to 1 once (`AppSettings.defaultsVersion` = 1), so a later deliberate 9 is kept.
 
 ## 7. Roadmap (owner-approved, not built yet)
 
@@ -149,7 +153,7 @@ In the owner's priority order:
 3. **AI correction chat** in the editor: the user types a direction after a render; the planning model edits only the affected shots (via `ShotDesigner.design(only:)`), re-renders them, and shows progress in the chat.
 4. **One-click YouTube publish**: OAuth (the owner signs in), the AI writes title, description, tags, picks a playlist, sets thumbnail and Shorts flag; quick review, then Publish. Instagram later.
 5. Move the remaining single-model steps to `ModelChain` (section 5).
-6. Studio agent abstraction for Codex (section 6).
+6. ~~Studio agent abstraction~~ done in 0.6.1 (section 6), needs its test pass.
 7. A future DMG must **bundle the essential style skills** (not download them on first use).
 
 Skipped on purpose: Editor V3 (needs paid Higgsfield credits), ACE-Step original music (15 GB download).
@@ -206,6 +210,7 @@ rm -rf /Applications/ClipForge.app && ditto "$NEW_APP" /Applications/ClipForge.a
 
 | Version | What |
 |---|---|
+| 0.6.1 | (in progress) Studio builder fallback chain and picker; 1-minute default length |
 | 0.6.0 | Signed-in Claude Code, Codex and Antigravity as providers (no API key); shareable .dmg with every style and built look; Set Up Free Voice; new Macs use a signed-in app automatically |
 | 0.5.1 | Regression fixes: slow or busy models no longer stall writing, shot design, thumbnails or carousels; 45 s Shorts land on length; a pasted `# Title` isn't narrated |
 | 0.5.0 | Live carousel; scripts fit the chosen length with a proper ending; faster shoot-out (limits, streaming, top pitch to confirm, hook and content equal); writer fallback; New Video in This Style |
