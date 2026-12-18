@@ -136,7 +136,7 @@ Known issues and notes:
 - Agents (`Studio.round`): Claude Code `claude -p … --output-format stream-json --permission-mode acceptEdits`; Antigravity `agy -p … --mode accept-edits --output-format stream-json --settings <allow-list JSON>` (its headless mode blocks most shell, so the style folder is copied into `style/` and removed after); Codex `codex exec --sandbox workspace-write --skip-git-repo-check -C <dir>`. The owner's Codex plan is out until 2027-01-13.
 - API models (`Studio.apiRound`): brief, style guide and reference look are inlined in one prompt; the model answers with `=== FILE: name === … === END ===` blocks (or `=== COPY: engine.js ===`), parsed by `Studio.parseFiles`. 900 s limit, 32k tokens.
 - The checks (render both shapes, near-empty-frame check, poster) are unchanged and builder-neutral.
-- Test hooks: `CLIPFORGE_STUDIO_BUILDER=antigravity[@model]` picks the builder; `CLIPFORGE_STUDIO_ONLY=1` tries only that one. CLI: `studio-look … [--model m]`, `studio-improve`.
+- Test hooks: `CLIPFORGE_STUDIO_BUILDER=antigravity[@model]` picks the builder; `CLIPFORGE_STUDIO_ONLY=1` tries only that one. CLI: `studio-builders` (prints the order), `studio-look … [--model m]`, `studio-improve`.
 
 **Still to verify (testing was held to the end on 2026-12-18):** build one Studio look with each builder (Chalkboard was the planned test style): Claude Code, Antigravity, NVIDIA step-5 API; the Settings picker lists the agents and their models; the Looks sheet footnote and "X builds the look" text show the right builder; `swift test`; then install, tag v0.6.1 and push.
 

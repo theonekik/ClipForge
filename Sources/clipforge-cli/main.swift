@@ -92,6 +92,11 @@ if args.first == "studio-styles" {
     print("\(Studio.styles().count) styles\(Studio.isSetUp ? "" : " (run studio-setup first)")")
     exit(0)
 }
+if args.first == "studio-builders" {
+    // Who would build a new Studio look, in the order they're tried.
+    for (i, b) in StudioBuilder.ordered(settings: .load()).enumerated() { print("\(i + 1). \(b)") }
+    exit(0)
+}
 if args.first == "studio-improve" {
     // studio-improve <look id> "note" "note" …
     guard args.count >= 2 else { print("usage: studio-improve <look id> [notes…]"); exit(2) }
