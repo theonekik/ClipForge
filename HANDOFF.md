@@ -180,8 +180,8 @@ AGENTS.md rules apply: build, dev-sign, `swift test`, screenshot Home, Styles, a
 ### 7b. Next: inner pages from the owner's second reference ([docs/design/reference-inner-pages.png](docs/design/reference-inner-pages.png))
 
 Approved direction (2026-12-18), not done yet unless marked:
-- **Styles page** (top left): palette icon + title, orange "New Video in This Style", search with filter button, orange selected category chip, "Popular Styles" grid with a check badge on the chosen card. (Being done in 0.6.3; check the state in git log.)
-- **Settings** (bottom right): big icon tab bar (General, Channel, Voices, Models, Export, Storage) with the selected tab in an orange box; Models tab as two panels: "Model Connections" list (status dot, provider, chevron, + Add Provider) and "Task Assignments" (icon, task, model menu) with an info note.
+- **Styles page** (top left): palette icon + title, orange "New Video in This Style", search with filter button, orange selected category chip, "Popular Styles" grid with a check badge on the chosen card. (DONE in 0.6.3.)
+- **Settings** (bottom right): DONE in 0.6.3: header + icon tab bar (General, Channel, Voices, Models; custom, replaces TabView). Still to do: Export and Storage tabs, and (General, Channel, Voices, Models, Export, Storage) with the selected tab in an orange box; Models tab as two panels: "Model Connections" list (status dot, provider, chevron, + Add Provider) and "Task Assignments" (icon, task, model menu) with an info note.
 - **Templates page** (bottom left): its own page (rail "Templates" opens it instead of New Video): search, category chips (Explainer, Talking Head, List & Tips, Comparison, Data Story, How-To, Finance), cards with picture, duration badge, name and "16:9 · N scenes". Back it with the explainer Skills plus faceless presets.
 - **Video editor** (top right): top bar (home, title menu, Saved, Preview, orange Render…), Scenes list with thumbnails and time ranges, player with 16:9 menu, right panel tabs Scene/Graphics/Text/Audio (Shot, Duration, Framing segmented, Mood, Motion, Captions and Background Music toggles), and a multi-track timeline (Video, Graphics, Captions, Music waveform) with a playhead. Biggest piece: map onto FacelessWorkspace's existing stages without losing Script/Voice/Review/Deliver.
 
@@ -251,6 +251,7 @@ rm -rf /Applications/ClipForge.app && ditto "$NEW_APP" /Applications/ClipForge.a
 
 | Version | What |
 |---|---|
+| 0.6.3 | Styles page and Settings tab bar to the inner-pages reference |
 | 0.6.2 | ClipForge Studio restyle (violet theme, sidebar, new Home), renamed |
 | 0.6.1 | Studio builder fallback chain and picker; 1-minute default length |
 | 0.6.0 | Signed-in Claude Code, Codex and Antigravity as providers (no API key); shareable .dmg with every style and built look; Set Up Free Voice; new Macs use a signed-in app automatically |

@@ -4,15 +4,50 @@ import SwiftUI
 
 struct SettingsView: View {
     @Bindable var model: AppModel
+    @State private var tab = "General"
+
+    private let tabs: [(String, String)] = [("General", "gearshape"), ("Channel", "play.rectangle"),
+                                            ("Voices", "mic"), ("Models", "cpu")]
 
     var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") { GeneralSettings() }
-            Tab("Channel", systemImage: "play.rectangle.on.rectangle") { ChannelSettings(model: model) }
-            Tab("Voices", systemImage: "waveform") { VoicesSettings(model: model) }
-            Tab("Models", systemImage: "cpu") { ModelsSettings(model: model) }
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: "gearshape.2.fill").font(.system(size: 26)).foregroundStyle(Theme.lavender)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Settings").font(.system(size: 24, weight: .bold))
+                    Text("Configure models, voices, your channel and app preferences.").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            // Big icon tabs, the chosen one in an orange box (owner's reference).
+            HStack(spacing: 8) {
+                ForEach(tabs, id: \.0) { t in
+                    Button { tab = t.0 } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: t.1).font(.system(size: 20))
+                            Text(t.0).font(.system(size: 12, weight: tab == t.0 ? .semibold : .regular))
+                        }
+                        .foregroundStyle(tab == t.0 ? Theme.ember : .primary.opacity(0.8))
+                        .frame(maxWidth: .infinity, minHeight: 62)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(tab == t.0 ? Theme.ember.opacity(0.14) : .clear))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(tab == t.0 ? Theme.ember : .clear, lineWidth: 1.5))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.card)
+                }
+            }
+            .padding(6).panel(radius: 14)
+            Group {
+                switch tab {
+                case "Channel": ChannelSettings(model: model)
+                case "Voices": VoicesSettings(model: model)
+                case "Models": ModelsSettings(model: model)
+                default: GeneralSettings()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 620, height: 640)
+        .padding(20)
+        .frame(width: 720, height: 720)
     }
 }
 
