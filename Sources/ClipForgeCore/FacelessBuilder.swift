@@ -10,8 +10,11 @@ public struct ScriptWriter: Sendable {
         public var minutes: Double
         public var audience: String
         public var lookName: String
-        public init(idea: String, minutes: Double, audience: String = "", lookName: String = "") {
+        /// How fast the chosen voice speaks, pauses included.
+        public var wordsPerMinute: Double = ScriptWriter.wordsPerMinute
+        public init(idea: String, minutes: Double, audience: String = "", lookName: String = "", wordsPerMinute: Double? = nil) {
             self.idea = idea; self.minutes = minutes; self.audience = audience; self.lookName = lookName
+            if let wordsPerMinute { self.wordsPerMinute = wordsPerMinute }
         }
     }
 
@@ -20,7 +23,56 @@ public struct ScriptWriter: Sendable {
     /// Writes with a chosen model (the shoot-out's winner).
     public init(profile: ModelProfile?) { self.profile = profile }
 
-    public static let wordsPerMinute = 150.0
+    /// Writers to try in order: the chosen one, then your writing and planning
+    /// models, each also with thinking off (a reasoning model can spend its whole
+    /// reply thinking), so one busy or slow model doesn't stop the video.
+    public static func writers(preferred: ModelProfile?, settings: AppSettings) -> [ModelProfile] {
+        writers(preferred: preferred.map { [$0] } ?? [], settings: settings)
+    }
+
+    /// `preferred` in order (the chosen pitch's model, then the other pitches' models),
+    /// then your writing and planning models.
+    public static func writers(preferred: [ModelProfile], settings: AppSettings) -> [ModelProfile] {
+        var out: [ModelProfile] = []
+        func add(_ m: ModelProfile?) {
+            guard let m, m.isReady, !out.contains(where: { $0.id == m.id && $0.model == m.model && ($0.thinkingOff ?? false) == (m.thinkingOff ?? false) }) else { return }
+            out.append(m)
+        }
+        for m in preferred + [settings.model(for: .writing), settings.model(for: .planning)].compactMap({ $0 }) {
+            add(m)
+            if m.thinkingOff != true { var quiet = m; quiet.thinkingOff = true; add(quiet) }
+        }
+        return out
+    }
+
+    /// Writes with the first writer that succeeds; says which one did.
+    public static func write(_ r: Request, writers: [ModelProfile], outline: Outline? = nil, hook: String? = nil,
+                             status: @escaping @Sendable (String) async -> Void = { _ in }) async throws
+        -> (title: String, script: String, writer: String) {
+        var last: Error = ExplainerGenerator.Failure.noModel("script writing")
+        for (i, w) in writers.enumerated() {
+            if i > 0 { await status("\(writers[i - 1].name) didn't finish, so \(w.name)\(w.thinkingOff == true ? " (thinking off)" : "") is writing") }
+            do {
+                let made = try await ScriptWriter(profile: w).write(r, outline: outline, hook: hook, status: status)
+                return (made.title, made.script, w.name)
+            } catch is CancellationError { throw CancellationError() }
+            catch { last = error; FileHandle.standardError.write(Data("writer \(w.name) failed: \(String(describing: error).prefix(300))\n".utf8)) }
+        }
+        throw last
+    }
+
+    /// Measured on finished videos (words ÷ narrated minutes, pauses included).
+    public static let wordsPerMinute = 160.0
+
+    /// The speaking rate for a voice engine.
+    public static func wordsPerMinute(engine: String?, settings: AppSettings) -> Double {
+        switch settings.speechEngines.first(where: { $0.id == engine })?.kind {
+        case .edge: 165
+        case .gemini, .elevenLabs: 155
+        case .fishAudio: 150
+        default: wordsPerMinute
+        }
+    }
 
     public func write(_ r: Request, outline given: Outline? = nil, hook: String? = nil,
                       status: @Sendable (String) async -> Void = { _ in }) async throws -> (title: String, script: String) {
@@ -28,7 +80,7 @@ public struct ScriptWriter: Sendable {
             throw ExplainerGenerator.Failure.noModel("script writing")
         }
         let client = ModelClient(endpoint, step: "Script writing")
-        let words = Int(r.minutes * Self.wordsPerMinute)
+        let words = Int(r.minutes * r.wordsPerMinute)
         let style = """
         You write narration for faceless YouTube videos\(r.lookName.isEmpty ? "" : " illustrated in the style \"\(r.lookName)\"").
         Rules: spoken English, short sentences, concrete examples and numbers, one idea per paragraph, no stage directions, \
@@ -39,34 +91,42 @@ public struct ScriptWriter: Sendable {
         if r.minutes <= 2.5 {
             if let given, let hook {
                 await status("Writing the script")
-                let reply = try await client.complete(system: style, messages: [ChatMessage(.user, """
-                Write a \(words)-word narration titled "\(given.title)" about: \(r.idea)
+                let reply = try await ScriptShootout.retrying { try await client.complete(system: style, messages: [ChatMessage(.user, """
+                Write a narration of \(words) words (no more than \(Int(Double(words) * 1.05))) titled "\(given.title)" about: \(r.idea)
                 It must open with exactly this hook: \(hook)
+                The last paragraph wraps the video up with a closing line.
                 Narration only, in plain paragraphs.
-                """)], maxTokens: words * 3 + 400)
-                return (given.title, Self.clean(reply))
+                """)], maxTokens: words * 3 + 400) }
+                return (given.title, try await fit(Self.clean(reply), words: words, client: client, style: style, status: status))
             }
             await status("Writing the script")
-            let reply = try await client.complete(system: style, messages: [ChatMessage(.user, """
-            Write a \(words)-word narration about: \(r.idea)
+            let reply = try await ScriptShootout.retrying { try await client.complete(system: style, messages: [ChatMessage(.user, """
+            Write a narration of \(words) words (no more than \(Int(Double(words) * 1.05))) about: \(r.idea)
+            The last paragraph wraps the video up with a closing line.
             First line: TITLE: <a click-worthy title under 60 characters>. Then the narration in plain paragraphs.
-            """)], maxTokens: words * 3 + 400)
-            return Self.split(reply, fallbackTitle: r.idea)
+            """)], maxTokens: words * 3 + 400) }
+            let made = Self.split(reply, fallbackTitle: r.idea)
+            return (made.title, try await fit(made.script, words: words, client: client, style: style, status: status))
         }
         // Long videos: outline, then each chapter.
         let chapterCount = max(3, min(12, Int((r.minutes * 1.2).rounded())))
         let outline: Outline
         if let given, !given.chapters.isEmpty { outline = given } else {
         await status("Outlining \(chapterCount) chapters")
-        let outlineReply = try await client.complete(system: style, messages: [ChatMessage(.user, """
-        Plan a \(Int(r.minutes))-minute video about: \(r.idea)
-        Reply with JSON only: {"title": "<click-worthy, under 60 characters>", "chapters": [{"title": "<2-5 words>", "points": "<what this chapter covers, one sentence>"}]} \
-        with \(chapterCount) chapters. Chapter 1 is the hook and the promise; the last chapter pays it off.
-        """)], maxTokens: 1500)
-        guard let json = extractJSONObject(outlineReply), let data = json.data(using: .utf8),
-              let made = try? JSONDecoder().decode(Outline.self, from: data), !made.chapters.isEmpty else {
-            throw ExplainerGenerator.Failure.invalid("no outline in the reply")
+        var made: Outline?
+        for attempt in 0..<3 where made == nil {
+            if attempt > 0 { await status("Outlining again (the reply couldn't be read)") }
+            // A reasoning model can spend a short budget thinking: give it more room each try.
+            let outlineReply: String
+            do { outlineReply = try await ScriptShootout.retrying { try await client.complete(system: style, messages: [ChatMessage(.user, """
+            Plan a \(Int(r.minutes))-minute video about: \(r.idea)
+            Reply with JSON only: {"title": "<click-worthy, under 60 characters>", "chapters": [{"title": "<2-5 words>", "points": "<what this chapter covers, one sentence>"}]} \
+            with \(chapterCount) chapters. Chapter 1 is the hook and the promise; the last chapter pays it off.
+            """)], maxTokens: 2500 * (attempt + 1) + (attempt > 0 ? 4000 : 0)) } } catch where attempt < 2 { continue }
+            if let json = extractJSONObject(outlineReply), let data = json.data(using: .utf8),
+               let o = try? JSONDecoder().decode(Outline.self, from: data), !o.chapters.isEmpty { made = o }
         }
+        guard let made else { throw ExplainerGenerator.Failure.invalid("no outline in the reply") }
         outline = made
         }
         let per = max(80, words / outline.chapters.count)
@@ -74,16 +134,88 @@ public struct ScriptWriter: Sendable {
         for (i, ch) in outline.chapters.enumerated() {
             await status("Writing chapter \(i + 1) of \(outline.chapters.count): \(ch.title)")
             let before = parts.last.map { "The chapter before ended:\n" + String($0.suffix(600)) } ?? ""
-            let reply = try await client.complete(system: style, messages: [ChatMessage(.user, """
+            let reply = try await ScriptShootout.retrying { try await client.complete(system: style, messages: [ChatMessage(.user, """
             Video: \(outline.title). Outline: \(outline.chapters.enumerated().map { "\($0.offset + 1). \($0.element.title): \($0.element.points)" }.joined(separator: " "))
             \(before)
-            Write chapter \(i + 1), "\(ch.title)" (\(ch.points)), about \(per) words of narration in plain paragraphs. \
+            Write chapter \(i + 1), "\(ch.title)" (\(ch.points)): \(per) words of narration (at least \(Int(Double(per) * 0.95)), at most \(Int(Double(per) * 1.08))), in plain paragraphs. \
             \(i == 0 ? (hook.map { "Open with exactly this hook, then continue: \($0)" } ?? "Start with the hook.") : "Carry on from the chapter before without repeating it.") \
-            \(i == outline.chapters.count - 1 ? "Close the video." : "End on a line that pulls into the next chapter.") Narration only, no heading.
-            """)], maxTokens: per * 3 + 300)
-            parts.append("## \(ch.title)\n\n" + Self.clean(reply))
+            \(i == outline.chapters.count - 1 ? "This is the last chapter: pay off the promise and close the video with a memorable final line." : "End on a line that pulls into the next chapter.") Narration only, no heading.
+            """)], maxTokens: per * 3 + 300) }
+            var text = Self.tidy(Self.clean(reply), maxWords: per * 2)
+            // Keep each chapter to its share, so the whole lands on the asked length.
+            let have = Self.wordCount(text)
+            if have > Int(Double(per) * 1.15) || have < Int(Double(per) * 0.88) {
+                text = try await fit(text, words: per, client: client, style: style, status: status,
+                                     closing: i == outline.chapters.count - 1)
+            }
+            parts.append("## \(ch.title)\n\n" + Self.tidy(text, maxWords: per))
         }
         return (outline.title, parts.joined(separator: "\n\n"))
+    }
+
+    /// Cleans what models get wrong with length: sentences said twice (a model
+    /// stuck in a loop), an unfinished last sentence, and overshoot. Over
+    /// budget, sentences come out of the middle, so the opening and the
+    /// closing lines stay.
+    static func tidy(_ text: String, maxWords: Int) -> String {
+        var paragraphs: [[String]] = []
+        var seen = Set<String>()
+        for para in text.components(separatedBy: "\n\n") {
+            var kept: [String] = []
+            para.enumerateSubstrings(in: para.startIndex..., options: .bySentences) { sub, _, _, _ in
+                guard let raw = sub?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
+                let key = raw.lowercased().filter { $0.isLetter || $0.isNumber }
+                guard key.count < 12 || seen.insert(key).inserted else { return }
+                kept.append(raw)
+            }
+            if !kept.isEmpty { paragraphs.append(kept) }
+        }
+        // An unfinished last sentence goes.
+        if let last = paragraphs.last?.last, let end = last.last, !".!?\"'”’…)".contains(end) {
+            paragraphs[paragraphs.count - 1].removeLast()
+            if paragraphs.last?.isEmpty == true { paragraphs.removeLast() }
+        }
+        func count() -> Int { paragraphs.flatMap { $0 }.reduce(0) { $0 + wordCount($1) } }
+        let limit = Int(Double(maxWords) * 1.12)
+        while count() > limit {
+            let flat = paragraphs.enumerated().flatMap { p, list in list.indices.map { (p, $0) } }
+            guard flat.count > 5 else { break }
+            let (p, i) = flat[flat.count / 2]
+            paragraphs[p].remove(at: i)
+            if paragraphs[p].isEmpty { paragraphs.remove(at: p) }
+        }
+        return paragraphs.map { $0.joined(separator: " ") }.joined(separator: "\n\n")
+    }
+
+    public static func wordCount(_ s: String) -> Int {
+        s.split { $0.isWhitespace }.filter { !$0.hasPrefix("#") }.count
+    }
+
+    /// Brings a narration to about `words` words: tightens a long one, fills out a
+    /// short one, always keeping the hook and a proper closing line. Up to two passes.
+    func fit(_ text: String, words: Int, client: ModelClient, style: String,
+             status: @Sendable (String) async -> Void, closing: Bool = true) async throws -> String {
+        var out = text
+        for _ in 0..<2 {
+            let have = Self.wordCount(out)
+            let ratio = Double(have) / Double(max(1, words))
+            guard ratio > 1.1 || ratio < 0.88 else { break }
+            let current = out
+            await status(ratio > 1 ? "Tightening the script to fit the length (\(have) → \(words) words)"
+                                   : "Filling out the script to fit the length (\(have) → \(words) words)")
+            let reply = try await ScriptShootout.retrying { try await client.complete(system: style, messages: [ChatMessage(.user, """
+            \(ratio > 1 ? "Cut" : "Expand") this narration to \(words) words (between \(Int(Double(words) * 0.92)) and \(Int(Double(words) * 1.05))). \
+            Keep the opening hook\(closing ? " and end with a clear, satisfying closing line, never mid-thought" : ""). \
+            \(ratio > 1 ? "Remove repetition and the weakest examples first." : "Add one concrete example or detail, not filler.") \
+            Narration only, in plain paragraphs.
+
+            \(current)
+            """)], maxTokens: words * 3 + 400) }
+            let next = Self.clean(reply)
+            guard Self.wordCount(next) > words / 3 else { break }
+            out = next
+        }
+        return Self.tidy(out, maxWords: words)
     }
 
     public struct Outline: Decodable, Hashable, Sendable {

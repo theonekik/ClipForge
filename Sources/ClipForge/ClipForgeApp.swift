@@ -42,7 +42,9 @@ struct ClipForgeApp: App {
                 Divider()
                 Button("Make YouTube Thumbnails") { model.page = .video; model.makeStills(carousel: false) }
                     .disabled(!exported)
-                Button("Make Instagram Carousel") { model.page = .video; model.makeStills(carousel: true) }
+                Button("Make Instagram Carousel (Moving)") { model.page = .video; model.makeStills(carousel: true, live: true) }
+                    .disabled(!exported)
+                Button("Make Instagram Carousel (Still)") { model.page = .video; model.makeStills(carousel: true) }
                     .disabled(!exported)
                 Divider()
                 Button("AI Usage for This Video…") { model.showUsage = true }.disabled(!open)

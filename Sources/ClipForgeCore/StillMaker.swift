@@ -65,7 +65,11 @@ public struct StillMaker {
     // MARK: Carousel
 
     /// A swipeable carousel that tells the video's story in 6–8 slides.
-    public func carousel(_ project: Project) async throws -> [URL] {
+    /// Slide length for live carousels: two bars of the upbeat bed, so the
+    /// music carries on in time from one slide to the next.
+    static var liveSlideSeconds: Double { 2 * 4 * 60 / 118 }
+
+    public func carousel(_ project: Project, live: Bool = false) async throws -> [URL] {
         let (video, shots) = try source(project, prefer: .portrait9x16)
         let script = project.faceless?.chapters.map { "## \($0.title)\n\($0.text)" }.joined(separator: "\n\n") ?? ""
         let reply = try await ask("""
@@ -87,6 +91,7 @@ public struct StillMaker {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let grab = try await frames(project, aspect: .portrait9x16, video: video)
         var out: [URL] = []
+        var plan: [(at: Double, head: String, body: String?)] = []
         for (n, s) in slides.prefix(10).enumerated() {
             let i = (s["moment"] as? Int) ?? shots[min(n * 5, shots.count - 1)].i
             let at = shots.first { $0.i == i }?.t ?? shots[0].t
@@ -97,8 +102,106 @@ public struct StillMaker {
             let url = dir.appendingPathComponent(String(format: "slide-%02d.png", n + 1))
             try Self.png(image, to: url)
             out.append(url)
+            if live {
+                plan.append((at: at, head: s["head"] as? String ?? "", body: s["body"] as? String))
+            }
+        }
+        if live { out = try await liveSlides(plan, grab: grab, dir: dir) + out }
+        return out
+    }
+
+    /// Each slide as a looping 4:5 clip: the picture moves (the look plays from the
+    /// slide's moment), the words rise in, a slow push-in, and the music runs on
+    /// from slide to slide with a whoosh and a hit as each slide lands.
+    private func liveSlides(_ plan: [(at: Double, head: String, body: String?)],
+                            grab: (Double) async throws -> CGImage?, dir: URL) async throws -> [URL] {
+        let fps = 30, length = Self.liveSlideSeconds
+        let frames = Int((length * Double(fps)).rounded())
+        let size = CGSize(width: 1080, height: 1350)
+        let format = RenderFormat(width: 1080, height: 1350, fps: fps)
+        // One music bed for the whole carousel, cut into slides.
+        let rate = AudioMixer.sampleRate
+        let bedURL = dir.appendingPathComponent("bed.wav")
+        try MusicBed.render(.upbeat, duration: length * Double(plan.count) + 1, to: bedURL)
+        let slideFrames = Int(length * rate)
+        let bed = try AudioMixer.read(bedURL, frames: slideFrames * plan.count)
+        try? FileManager.default.removeItem(at: bedURL)
+        let whoosh = AudioMixer.effect("whoosh") ?? [], hit = AudioMixer.effect("impact") ?? [], pop = AudioMixer.effect("pop") ?? []
+        var out: [URL] = []
+        for (n, slide) in plan.enumerated() {
+            try Task.checkCancellation()
+            let silent = dir.appendingPathComponent(String(format: ".slide-%02d-video.mp4", n + 1))
+            let writer = try MovieWriter(url: silent, format: format, codec: .h264)
+            let start = max(0, slide.at - length / 2)
+            var first: CGImage?
+            for f in 0..<frames {
+                let t = Double(f) / Double(fps)
+                guard let picture = try await grab(start + t) else { continue }
+                if first == nil { first = picture }
+                // Words rise in over 0.5 s and stay; the last 0.4 s fades back to the first picture so it loops.
+                let reveal = CGFloat(min(1, max(0, (t - 0.15) / 0.5)))
+                let ease = reveal * reveal * (3 - 2 * reveal)
+                let zoom = CGFloat(1 + 0.04 * sin(.pi * t / length))
+                var image = Self.compose(size: size, frame: picture, text: slide.head, accent: nil, body: slide.body,
+                                         page: "\(n + 1)/\(plan.count)", layout: .slide, reveal: ease, zoom: zoom)
+                let tail = length - t
+                if tail < 0.4, let first {
+                    let start = Self.compose(size: size, frame: first, text: slide.head, accent: nil, body: slide.body,
+                                             page: "\(n + 1)/\(plan.count)", layout: .slide, reveal: 0, zoom: 1)
+                    image = Self.blend(image, start, amount: CGFloat(1 - tail / 0.4))
+                }
+                try await writer.append(image)
+            }
+            try await writer.finish()
+            // Sound: this slide's stretch of the bed, a whoosh into it and a hit as the words land.
+            var audio: AudioMixer.Stereo = [Array(bed[0][(n * slideFrames)..<((n + 1) * slideFrames)]),
+                                            Array(bed[1][(n * slideFrames)..<((n + 1) * slideFrames)])]
+            func add(_ s: [Float], at t: Double, gain: Float) {
+                let a = Int(t * rate)
+                for i in 0..<s.count where a + i < slideFrames && a + i >= 0 {
+                    audio[0][a + i] += s[i] * gain; audio[1][a + i] += s[i] * gain
+                }
+            }
+            add(whoosh, at: 0, gain: 0.25)
+            add(n == 0 ? hit : pop, at: 0.3, gain: n == 0 ? 0.35 : 0.3)
+            let audioURL = dir.appendingPathComponent(String(format: ".slide-%02d.m4a", n + 1))
+            try AudioMixer.write(audio, to: audioURL)
+            let url = dir.appendingPathComponent(String(format: "slide-%02d.mp4", n + 1))
+            try await Self.mux(video: silent, audio: audioURL, to: url)
+            try? FileManager.default.removeItem(at: silent); try? FileManager.default.removeItem(at: audioURL)
+            out.append(url)
         }
         return out
+    }
+
+    static func blend(_ a: CGImage, _ b: CGImage, amount: CGFloat) -> CGImage {
+        let ctx = CGContext(data: nil, width: a.width, height: a.height, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let rect = CGRect(x: 0, y: 0, width: a.width, height: a.height)
+        ctx.draw(a, in: rect)
+        ctx.setAlpha(max(0, min(1, amount)))
+        ctx.draw(b, in: rect)
+        return ctx.makeImage()!
+    }
+
+    static func mux(video: URL, audio: URL, to out: URL) async throws {
+        let composition = AVMutableComposition()
+        let v = AVURLAsset(url: video), a = AVURLAsset(url: audio)
+        let duration = try await v.load(.duration)
+        if let source = try await v.loadTracks(withMediaType: .video).first,
+           let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            try track.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: source, at: .zero)
+        }
+        if let source = try await a.loadTracks(withMediaType: .audio).first,
+           let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            let d = try await a.load(.duration)
+            try track.insertTimeRange(CMTimeRange(start: .zero, duration: min(d, duration)), of: source, at: .zero)
+        }
+        try? FileManager.default.removeItem(at: out)
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        try await session.export(to: out, as: .mp4)
     }
 
     // MARK: Shared
@@ -155,12 +258,12 @@ public struct StillMaker {
 
     /// The frame, cover-fit, with a dark fade and big type. Draws with Core Graphics only.
     static func compose(size: CGSize, frame: CGImage, text: String, accent: String?, body: String? = nil,
-                        page: String? = nil, layout: Layout) -> CGImage {
+                        page: String? = nil, layout: Layout, reveal: CGFloat = 1, zoom: CGFloat = 1) -> CGImage {
         let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         // Cover-fit the frame.
         let fw = CGFloat(frame.width), fh = CGFloat(frame.height)
-        let scale = max(size.width / fw, size.height / fh)
+        let scale = max(size.width / fw, size.height / fh) * zoom
         let w = fw * scale, h = fh * scale
         ctx.interpolationQuality = .high
         ctx.draw(frame, in: CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h))
@@ -213,6 +316,11 @@ public struct StillMaker {
             bodyText = b; bodyHeight = height(b) + 28
         }
         let top = layout == .thumbnail ? (size.height + hh) / 2 : margin + bodyHeight + hh + 40
+        // Words rise in as `reveal` goes 0 → 1.
+        let r = max(0, min(1, reveal))
+        ctx.saveGState()
+        ctx.setAlpha(r)
+        ctx.translateBy(x: 0, y: -(1 - r) * 36)
         // Accent bar above the headline.
         ctx.setFillColor(ember)
         ctx.fill(CGRect(x: margin, y: top + 22, width: 96, height: 12))
@@ -223,6 +331,7 @@ public struct StillMaker {
         }
         draw(headline, y: top, h: hh)
         if let bodyText { draw(bodyText, y: top - hh - 28, h: bodyHeight - 28) }
+        ctx.restoreGState()
         if let page {
             let p = NSAttributedString(string: page, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 30, weight: .bold),
                                                                   .foregroundColor: NSColor.white.withAlphaComponent(0.8)])

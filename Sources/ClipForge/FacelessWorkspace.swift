@@ -1179,9 +1179,25 @@ struct StillsSection: View {
             HStack {
                 PanelTitle(carousel ? "Instagram carousel" : "YouTube thumbnails")
                 Spacer()
-                Button(urls.isEmpty ? "Make" : "Remake") { model.makeStills(carousel: carousel) }
-                    .buttonStyle(.soft).controlSize(.small)
+                if carousel {
+                    Menu(urls.isEmpty ? "Make" : "Remake") {
+                        Button("Moving Slides (video, with music)") { model.makeStills(carousel: true, live: true) }
+                        Button("Still Slides (pictures)") { model.makeStills(carousel: true) }
+                    }
+                    .menuStyle(.button).buttonStyle(.soft).fixedSize()
                     .disabled(!ready)
+                } else {
+                    Button(urls.isEmpty ? "Make" : "Remake") { model.makeStills(carousel: carousel) }
+                        .buttonStyle(.soft).controlSize(.small)
+                        .disabled(!ready)
+                }
+            }
+            if carousel, model.liveCarouselMade() {
+                Button { if let u = urls.first { NSWorkspace.shared.activateFileViewerSelecting([u.deletingLastPathComponent()]) } } label: {
+                    Label("Moving slides made: 4 s loops with music. Show in Finder", systemImage: "play.rectangle.on.rectangle")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.ember)
             }
             if urls.isEmpty {
                 Text((carousel ? "6 to 8 swipeable slides that tell the video's story, 4:5."

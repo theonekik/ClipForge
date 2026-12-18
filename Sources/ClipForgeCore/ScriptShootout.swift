@@ -6,7 +6,11 @@ import Foundation
 public struct ScriptShootout: Sendable {
     public struct Score: Codable, Hashable, Sendable {
         public var hook = 0.0, retention = 0.0, clarity = 0.0, accuracy = 0.0
-        public var total: Double { (hook + retention + clarity + accuracy) / 4 }
+        /// What the video delivers once the hook has people watching.
+        public var content: Double { (retention + clarity + accuracy) / 3 }
+        /// Hook and content count equally, and a great hook can't carry weak
+        /// content: the total stays within 1.5 points of the content score.
+        public var total: Double { min((hook + content) / 2, content + 1.5) }
     }
 
     public struct Pitch: Identifiable, Hashable, Sendable {
@@ -62,19 +66,24 @@ public struct ScriptShootout: Sendable {
     }
 
     public func run(_ r: ScriptWriter.Request, profiles: [ModelProfile],
-                    status: @escaping @Sendable (String) async -> Void = { _ in }) async throws -> [Pitch] {
+                    status: @escaping @Sendable (String) async -> Void = { _ in },
+                    arrived: @escaping @Sendable ([Pitch]) async -> Void = { _ in }) async throws -> [Pitch] {
         let chapterCount = r.minutes <= 2.5 ? 1 : max(3, min(12, Int((r.minutes * 1.2).rounded())))
         let wanted = 3
         await status("\(min(wanted, profiles.count)) models are pitching")
         var pitches = await withTaskGroup(of: Pitch?.self) { group in
             for p in profiles {
                 group.addTask {
-                    do { return try await pitch(r, profile: p, chapters: chapterCount) }
+                    do { return try await Self.limited(seconds: 45) { try await pitch(r, profile: p, chapters: chapterCount) } }
                     catch { await status("\(p.name) couldn't pitch: \(String(describing: error).prefix(160))"); return nil }
                 }
             }
             var out: [Pitch] = []
-            for await p in group { if let p { out.append(p) } }
+            // Stop waiting once enough pitches are in: slower spares are dropped.
+            while let p = await group.next() {
+                if let p { out.append(p); await arrived(out); await status("\(out.count) of \(min(wanted, profiles.count)) pitches in") }
+                if out.count >= wanted { group.cancelAll(); break }
+            }
             return out
         }
         guard !pitches.isEmpty else { throw ExplainerGenerator.Failure.invalid("none of the models answered with a pitch") }
@@ -82,11 +91,11 @@ public struct ScriptShootout: Sendable {
         pitches = Array(pitches.prefix(wanted))   // spares only count when a contender failed
         guard pitches.count > 1 else { return pitches }
 
-        await status("The models are scoring each other's pitches")
+        await status("Scoring: each model judges the others' pitches")
         let entries = pitches
         let judged = await withTaskGroup(of: (String, [Int: (Score, String)]).self) { group in
             for judge in profiles where entries.contains(where: { $0.profileID == Self.key(judge) }) {
-                group.addTask { (Self.key(judge), (try? await score(entries, by: judge, request: r)) ?? [:]) }
+                group.addTask { (Self.key(judge), (try? await Self.limited(seconds: 40) { try await score(entries, by: judge, request: r) }) ?? [:]) }
             }
             var out: [(String, [Int: (Score, String)])] = []
             for await j in group { out.append(j) }
@@ -158,9 +167,22 @@ public struct ScriptShootout: Sendable {
         return out
     }
 
+    struct TimedOut: Error, CustomStringConvertible { var description: String { "took too long" } }
+
+    /// Runs `work`, giving up after `seconds` so one slow model can't hold up the rest.
+    static func limited<T: Sendable>(seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await work() }
+            group.addTask { try await Task.sleep(for: .seconds(seconds)); throw TimedOut() }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw TimedOut() }
+            return first
+        }
+    }
+
     /// Busy servers (429, 502, 503) get two more tries.
-    static func retrying<T: Sendable>(_ work: @Sendable () async throws -> T) async throws -> T {
-        for wait in [4.0, 12.0] {
+    public static func retrying<T: Sendable>(_ work: @Sendable () async throws -> T) async throws -> T {
+        for wait in [3.0, 8.0] {
             do { return try await work() } catch {
                 let e = String(describing: error)
                 guard ["HTTP 429", "HTTP 502", "HTTP 503", "HTTP 504"].contains(where: e.contains) else { throw error }

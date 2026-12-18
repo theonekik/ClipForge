@@ -105,18 +105,28 @@ struct StylesPage: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if model.package != nil, model.project.kind == .faceless, let choice {
-                    Button(action: { apply(choice) }) {
-                        Label(applyTitle(choice), systemImage: "wand.and.stars")
+                if let choice {
+                    HStack(spacing: 10) {
+                        if model.package != nil, model.project.kind == .faceless {
+                            Button(action: { apply(choice) }) { Label(applyTitle(choice), systemImage: "wand.and.stars") }
+                                .buttonStyle(.soft)
+                                .disabled(!canApply(choice))
+                        }
+                        Button { model.startVideo(in: choice) } label: {
+                            Label("New Video in This Style", systemImage: "plus")
+                        }
+                        .buttonStyle(.primaryLarge)
+                        .keyboardShortcut(.defaultAction)
+                        .help("Pick the topic, length and voice; the video is made in this style")
                     }
-                    .buttonStyle(.primaryLarge)
-                    .disabled(!canApply(choice))
+                } else {
+                    Text("Click a style to start a video in it").foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 4)
             LookGallery(model: model, choice: $choice, wide: true)
         }
-        .onAppear { if let id = model.project.faceless?.look, model.package != nil { choice = .ready(id) } }
+        .onAppear { if let id = model.project.faceless?.look, model.package != nil, model.page == .styles { choice = .ready(id) } }
     }
 
     private func applyTitle(_ c: LookChoice) -> String {

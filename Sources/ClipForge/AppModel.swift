@@ -19,6 +19,14 @@ final class AppModel {
     var selectedBeat: Beat.ID?
     var playback: Playback?
     var showNewVideo = false
+    /// A style picked on the Styles page to start a new video in.
+    var newVideoLook: LookChoice?
+
+    /// Opens New Video straight on the faceless form, with `look` already chosen.
+    func startVideo(in look: LookChoice) {
+        newVideoLook = look
+        showNewVideo = true
+    }
     /// Progress text while a new video is being created or graphics suggested.
     var busyStatus: String?
     /// Settings shared with the command-line tool; saved on every change.
@@ -76,6 +84,7 @@ final class AppModel {
         let env = ProcessInfo.processInfo.environment
         if let path = env["CLIPFORGE_OPEN"] { open(URL(fileURLWithPath: path)) }
         if env["CLIPFORGE_PAGE"] == "styles" { page = .styles }
+        if let id = env["CLIPFORGE_NEW_IN"] { startVideo(in: Studio.styles().first { $0.id == id }.map { .studio($0) } ?? .ready(id)) }
         if let st = env["CLIPFORGE_STAGE"], let v = FacelessStage(rawValue: st) { stage = v }
 
         let args = ProcessInfo.processInfo.arguments

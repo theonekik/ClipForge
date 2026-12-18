@@ -6,7 +6,12 @@ import UniformTypeIdentifiers
 struct NewVideoView: View {
     @Bindable var model: AppModel
     @State private var chosen: Skill?
-    @State private var faceless = false
+    @State private var faceless: Bool
+
+    init(model: AppModel) {
+        self.model = model
+        _faceless = State(initialValue: model.newVideoLook != nil)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -312,6 +317,7 @@ struct FacelessForm: View {
     @State private var pitches: [ScriptShootout.Pitch]?
     @State private var writers: [ModelProfile] = []
     @State private var pitchStatus: String?
+    @State private var failure: String?
     @State private var pitchTask: Task<Void, Never>?
 
     var body: some View {
@@ -335,9 +341,9 @@ struct FacelessForm: View {
                         TextField("Idea", text: $r.idea, prompt: Text("Why we sleep, and what happens if we don't"), axis: .vertical)
                             .lineLimit(2...5)
                         Picker("Length", selection: $r.minutes) {
-                            Text("45 seconds (a Short)").tag(0.75); Text("1 minute").tag(1.0); Text("3 minutes").tag(3.0)
-                            Text("5 minutes").tag(5.0); Text("8 minutes").tag(8.0); Text("10 minutes").tag(10.0)
-                            if ![0.75, 1, 3, 5, 8, 10].contains(r.minutes) { Text("\(Int(r.minutes)) minutes").tag(r.minutes) }
+                            Text("45 seconds (a Short)").tag(0.75); Text("1 minute").tag(1.0); Text("2 minutes").tag(2.0)
+                            Text("3 minutes").tag(3.0); Text("5 minutes").tag(5.0); Text("9 minutes").tag(9.0); Text("12 minutes").tag(12.0)
+                            if ![0.75, 1, 2, 3, 5, 9, 12].contains(r.minutes) { Text("\(Int(r.minutes)) minutes").tag(r.minutes) }
                         }
                     } else {
                         TextEditor(text: $r.script).font(.body).frame(minHeight: 140)
@@ -347,7 +353,7 @@ struct FacelessForm: View {
                     }
                     TextField("Title", text: $r.title, prompt: Text(r.source == .idea ? "Written for you" : "From the first line"))
                 } footer: {
-                    Text(r.source == .idea ? "Written by \(model.settings.model(for: .writing)?.name ?? model.settings.model(for: .planning)?.name ?? "no model yet: set one in Settings → Models"). You can edit every word afterwards." : "")
+                    Text(r.source == .idea ? (r.pitch != nil ? "Written by \(r.pitchWriter?.name ?? "the pitch's model"), from the pitch you chose. " : "Written by \(model.settings.model(for: .writing)?.name ?? model.settings.model(for: .planning)?.name ?? "no model yet: set one in Settings → Models"). ") + "If a model fails, the next one takes over. You can edit every word afterwards." : "")
                 }
                 Section("Look") {
                     LookField(model: model, choice: $look)
@@ -370,6 +376,17 @@ struct FacelessForm: View {
                 }
             }
             .formStyle(.grouped)
+            if let failure {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text(failure).font(.callout).textSelection(.enabled).lineLimit(4)
+                    Spacer()
+                    Button { self.failure = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.12)))
+                .padding(.horizontal, 24).padding(.top, 8)
+            }
             HStack {
                 Text("Voice, shots and pictures are made on this Mac; only the writing and shot design call your models.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -397,6 +414,8 @@ struct FacelessForm: View {
                 PitchBoard(pitches: pitches ?? [], status: pitchStatus) { chosen in
                     r.pitch = chosen
                     r.pitchWriter = writers.first { ScriptShootout.key($0) == chosen.profileID }
+                    r.pitchBackups = (pitches ?? []).filter { $0.id != chosen.id }
+                        .compactMap { p in writers.first { ScriptShootout.key($0) == p.profileID } }
                     if r.title.trimmingCharacters(in: .whitespaces).isEmpty { r.title = chosen.title }
                     pitches = nil
                     make()
@@ -406,7 +425,15 @@ struct FacelessForm: View {
                 .background(.background)
             }
         }
-        .onAppear { r = model.newFacelessRequest(); look = .ready(r.look) }
+        .onAppear {
+            r = model.newFacelessRequest(); look = .ready(r.look)
+            // Started from the Styles page: that style is already chosen.
+            if let picked = model.newVideoLook {
+                look = picked
+                if case .ready(let id) = picked { r.look = id }
+                model.newVideoLook = nil
+            }
+        }
     }
 
     private func pitch() {
@@ -417,13 +444,15 @@ struct FacelessForm: View {
             do {
                 let lookName = model.looks?.look(r.look)?.name ?? ""
                 let result = try await shootout.run(.init(idea: r.idea, minutes: r.minutes, audience: model.channel.audience,
-                                                          lookName: lookName), profiles: writers) { s in
+                                                          lookName: lookName), profiles: writers, status: { s in
                     await MainActor.run { if !s.contains("couldn't") { pitchStatus = s } }
-                }
+                }, arrived: { list in
+                    await MainActor.run { if !Task.isCancelled { pitches = list } }
+                })
                 if !Task.isCancelled { pitches = result; pitchStatus = nil }
             } catch {
                 pitchStatus = nil
-                if !Task.isCancelled { model.errorMessage = "The shoot-out didn't work: \(error)" }
+                if !Task.isCancelled { pitches = nil; failure = "The shoot-out didn't work: \(error)" }
             }
         }
     }
@@ -432,8 +461,11 @@ struct FacelessForm: View {
                     var req = r
                     if case .ready(let id) = look { req.look = id }
                     let studio: Studio.Style? = if case .studio(let s) = look { s } else { nil }
+                    failure = nil
                     Task {
                         await model.createFaceless(req)
+                        // Show a failure here, in the sheet, with everything you typed kept.
+                        if let e = model.errorMessage, model.showNewVideo { failure = e; model.errorMessage = nil; return }
                         // A Studio style: the video starts in the default look and switches when the new one is built.
                         if let studio, model.project.kind == .faceless, model.errorMessage == nil {
                             model.makeStudioLook(studio, useIt: true)
@@ -454,6 +486,7 @@ struct PitchBoard: View {
     let choose: (ScriptShootout.Pitch) -> Void
     let back: () -> Void
     @State private var hovered: String?
+    @State private var showAll = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -461,22 +494,48 @@ struct PitchBoard: View {
                 Button(action: back) { Image(systemName: "chevron.left") }.buttonStyle(.borderless)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Script shoot-out").font(.title2.bold())
-                    Text(status ?? "Each model scored the others without knowing whose pitch was whose. Pick the one to make.")
+                    Text(status ?? (showAll || pitches.count < 2 ? "Each model scored the others without knowing whose pitch was whose."
+                                    : "The top pitch, scored blind by the other models on hook and content equally. Continue, or compare the others."))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if status != nil { ProgressView().controlSize(.small) }
             }
             if status != nil {
-                HStack(spacing: 14) {
-                    ForEach(0..<3, id: \.self) { _ in
+                // Pitches show as they arrive; empty slots wait for the rest.
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(pitches) { p in card(p, best: false, waiting: true) }
+                    ForEach(0..<max(0, 3 - pitches.count), id: \.self) { _ in
                         RoundedRectangle(cornerRadius: 14).fill(Color.secondary.opacity(0.08))
-                            .overlay(ProgressView())
+                            .overlay(VStack(spacing: 8) { ProgressView(); Text("Pitching…").font(.caption).foregroundStyle(.secondary) })
                     }
                 }
-            } else {
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(Array(pitches.enumerated()), id: \.element.id) { i, p in card(p, best: i == 0 && pitches.count > 1) }
+            } else if let top = pitches.first {
+                if showAll || pitches.count == 1 {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(Array(pitches.enumerated()), id: \.element.id) { i, p in card(p, best: i == 0 && pitches.count > 1, waiting: false) }
+                    }
+                } else {
+                    // The winner, ready to confirm; the others are one click away.
+                    HStack(alignment: .top, spacing: 20) {
+                        card(top, best: true, waiting: false).frame(maxWidth: 460)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Up against").font(.headline)
+                            ForEach(pitches.dropFirst()) { p in
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(String(format: "%.1f", p.score.total)).font(.title3.bold().monospacedDigit())
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(p.title).font(.callout).lineLimit(2)
+                                        Text(p.modelName).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            Button("See Other Pitches") { withAnimation(Theme.quick) { showAll = true } }
+                                .buttonStyle(.soft)
+                            Spacer()
+                        }
+                        .frame(maxWidth: 280, alignment: .leading)
+                    }
                 }
             }
         }
@@ -484,7 +543,7 @@ struct PitchBoard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func card(_ p: ScriptShootout.Pitch, best: Bool) -> some View {
+    private func card(_ p: ScriptShootout.Pitch, best: Bool, waiting: Bool) -> some View {
         let on = hovered == p.id
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -508,8 +567,12 @@ struct PitchBoard: View {
             Text(p.chapters.map(\.title).joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(3)
             if let note = p.notes.first { Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3) }
             Spacer(minLength: 0)
-            Button { choose(p) } label: { Text("Make This One").frame(maxWidth: .infinity) }
-                .buttonStyle(.primaryLarge)
+            if waiting {
+                Text("Waiting for the scores").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            } else {
+                Button { choose(p) } label: { Text(best ? "Continue with This" : "Make This One").frame(maxWidth: .infinity) }
+                    .buttonStyle(.primaryLarge)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

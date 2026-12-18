@@ -171,3 +171,21 @@ let sample = [
     let doc = TalkingHead.cuts(.documentary, footage: footage, keeping: [keep]).filter { $0.kind == .zoom }
     #expect(!doc.isEmpty && ZoomCurve(doc).scale(at: doc[0].start + 0.05) < ZoomCurve(doc).scale(at: doc[0].end - 0.05))
 }
+
+@Test func scriptTidy() {
+    let looped = "It starts here. " + String(repeating: "You wake up lighter. ", count: 6) + "And that is the end. Half a sente"
+    let t = ScriptWriter.tidy(looped, maxWords: 100)
+    #expect(t == "It starts here. You wake up lighter. And that is the end.")
+    let long = (1...40).map { "Sentence number \($0) is here." }.joined(separator: " ")
+    let cut = ScriptWriter.tidy(long, maxWords: 50)
+    #expect(ScriptWriter.wordCount(cut) <= 56)
+    #expect(cut.hasPrefix("Sentence number 1 is here.") && cut.hasSuffix("Sentence number 40 is here."))
+}
+
+@Test func shootoutWeighting() {
+    let balanced = ScriptShootout.Score(hook: 7, retention: 7, clarity: 7, accuracy: 7)
+    let hookOnly = ScriptShootout.Score(hook: 10, retention: 4, clarity: 5, accuracy: 3)
+    #expect(balanced.total == 7)
+    #expect(hookOnly.total == 5.5)
+    #expect(balanced.total > hookOnly.total)
+}

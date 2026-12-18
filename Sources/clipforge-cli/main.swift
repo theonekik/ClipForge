@@ -154,6 +154,18 @@ if args.first == "shootout", args.count >= 2 {
             for n in p.notes { print("   - " + n) }
         }
         print(String(format: "\n%.0f s", Date().timeIntervalSince(t0)))
+        // --write: write the full script from the winner, as the app does after Continue.
+        if args.contains("--write"), let top = pitches.first {
+            let minutes = option("--minutes").flatMap(Double.init) ?? 9
+            let t1 = Date()
+            let ordered = pitches.compactMap { p in who.first { ScriptShootout.key($0) == p.profileID } }
+            let made = try await ScriptWriter.write(.init(idea: args[1], minutes: minutes, wordsPerMinute: 165),
+                                                    writers: ScriptWriter.writers(preferred: ordered, settings: settings),
+                                                    outline: .init(title: top.title, chapters: top.chapters), hook: top.hook) { print("  \($0)") }
+            print(String(format: "\nscript by %@: %d words (aim %d) in %.0f s", made.writer, ScriptWriter.wordCount(made.script),
+                         Int(minutes * 165), Date().timeIntervalSince(t1)))
+            print("ends: …" + made.script.suffix(220))
+        }
     }
     exit(0)
 }
@@ -396,7 +408,8 @@ Spike.run { try await UsageLog.$sink.withValue(UsageLog.Sink(project: package.ur
         let project = try package.load()
         let maker = StillMaker(package: package, settings: settings,
                                looks: LookCatalog.locateRoot().map { LookCatalog(root: $0) }, templates: catalog)
-        let urls = command == "thumbnails" ? try await maker.thumbnails(project) : try await maker.carousel(project)
+        let urls = command == "thumbnails" ? try await maker.thumbnails(project)
+                                            : try await maker.carousel(project, live: args.contains("--live"))
         for u in urls { print(u.path) }
 
     case "write":
@@ -404,7 +417,7 @@ Spike.run { try await UsageLog.$sink.withValue(UsageLog.Sink(project: package.ur
         let minutes = option("--minutes").flatMap(Double.init) ?? 9
         try FileManager.default.createDirectory(at: package.url, withIntermediateDirectories: true)
         let t0 = Date()
-        let r = try await ScriptWriter(settings: settings).write(.init(idea: args[2], minutes: minutes)) { print("  \($0)") }
+        let r = try await ScriptWriter(settings: settings).write(.init(idea: args[2], minutes: minutes, wordsPerMinute: 165)) { print("  \($0)") }
         try ("# " + r.title + "\n\n" + r.script).write(to: package.url.appendingPathComponent("script.txt"), atomically: true, encoding: .utf8)
         print(String(format: "%@: %d words in %.0f s", r.title, r.script.split(separator: " ").count, Date().timeIntervalSince(t0)))
 

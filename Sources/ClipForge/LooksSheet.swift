@@ -87,6 +87,7 @@ struct LookGallery: View {
                                 }
                                 .buttonStyle(.plain).help(look.summary)
                                 .contextMenu {
+                                    Button("New Video in This Style") { model.startVideo(in: .ready(look.id)) }
                                     if look.mode == .studio {
                                         Button("Delete Look…", role: .destructive) { toRemove = .ready(look.id) }
                                     }
@@ -112,6 +113,8 @@ struct LookGallery: View {
                                 }
                                 .buttonStyle(.plain).help(s.summary)
                                 .contextMenu {
+                                    Button("New Video in This Style") { model.startVideo(in: .studio(s)) }
+                                    Divider()
                                     Button("Remove from Gallery…", role: .destructive) { toRemove = .studio(s) }
                                 }
                             }

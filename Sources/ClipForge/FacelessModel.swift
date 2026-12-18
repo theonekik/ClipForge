@@ -89,6 +89,8 @@ struct FacelessRequest {
     /// The shoot-out pitch you picked, and the model that wrote it.
     var pitch: ScriptShootout.Pitch?
     var pitchWriter: ModelProfile?
+    /// The other pitches' models, best score first: they take over if the chosen one fails.
+    var pitchBackups: [ModelProfile] = []
 }
 
 extension AppModel {
@@ -118,13 +120,16 @@ extension AppModel {
             var title = r.title.trimmingCharacters(in: .whitespaces)
             var script = r.script
             if r.source == .idea {
-                let writer = r.pitchWriter.map { ScriptWriter(profile: $0) } ?? ScriptWriter(settings: settings)
-                let written = try await writer.write(
-                    .init(idea: r.idea, minutes: r.minutes, audience: channel.audience, lookName: look.name),
+                let written = try await ScriptWriter.write(
+                    .init(idea: r.idea, minutes: r.minutes, audience: channel.audience, lookName: look.name,
+                          wordsPerMinute: ScriptWriter.wordsPerMinute(engine: (r.voice ?? channel.voice ?? project.voice).engine,
+                                                                      settings: settings)),
+                    writers: ScriptWriter.writers(preferred: [r.pitchWriter].compactMap { $0 } + r.pitchBackups, settings: settings),
                     outline: r.pitch.map { ScriptWriter.Outline(title: $0.title, chapters: $0.chapters) },
                     hook: r.pitch?.hook) { s in
                         await MainActor.run { self.busyStatus = s }
                     }
+                FileHandle.standardError.write(Data("script written by \(written.writer)\n".utf8))
                 script = written.script
                 if title.isEmpty { title = written.title }
             }
@@ -262,17 +267,25 @@ extension AppModel {
     }
 
     /// YouTube thumbnails or an Instagram carousel, drawn from this video's own pictures.
-    func makeStills(carousel: Bool) {
+    func makeStills(carousel: Bool, live: Bool = false) {
         guard let package, let catalog, let looks else { return }
         saveNow()
         let project = self.project, settings = self.settings
-        activity.run(carousel ? "Carousel: \(project.title)" : "Thumbnails: \(project.title)", usage: package.url) { [weak self] job in
-            job.detail = carousel ? "Planning the slides" : "Choosing words and moments"
+        activity.run(carousel ? (live ? "Live carousel: " : "Carousel: ") + project.title : "Thumbnails: \(project.title)",
+                     usage: package.url) { [weak self] job in
+            job.detail = carousel ? (live ? "Planning the slides, then drawing them moving" : "Planning the slides") : "Choosing words and moments"
             let maker = StillMaker(package: package, settings: settings, looks: looks, templates: catalog)
-            let urls = carousel ? try await maker.carousel(project) : try await maker.thumbnails(project)
+            let urls = carousel ? try await maker.carousel(project, live: live) : try await maker.thumbnails(project)
             job.result = urls.first
             self?.stillsVersion += 1
         }
+    }
+
+    /// Whether the carousel was made as moving slides.
+    func liveCarouselMade() -> Bool {
+        _ = stillsVersion
+        guard let dir = package?.exports.appendingPathComponent("carousel") else { return false }
+        return FileManager.default.fileExists(atPath: dir.appendingPathComponent("slide-01.mp4").path)
     }
 
     /// Stills already made for the current project.
