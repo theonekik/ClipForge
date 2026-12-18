@@ -28,6 +28,8 @@ if [[ "${SEED:-0}" == 1 ]]; then
       --exclude '*.wav' --exclude 'studio-log*' --exclude BRIEF.md --exclude reference --exclude .DS_Store)
   rsync -a $ex "$support/Studio/sources" "$support/Studio/posters" $seed/Studio/
   rsync -a $ex "$support/Looks/" $seed/Looks/
+  # Leave out looks still being built (or that never passed their check): no poster yet.
+  for d in $seed/Looks/*(N/); do [[ -f $d/poster.png && -f $d/look.json ]] || rm -rf $d; done
   if grep -rIl "$USER" $seed >/dev/null 2>&1; then
     echo "warning: these seed files mention $USER:"; grep -rIl "$USER" $seed | head
   fi

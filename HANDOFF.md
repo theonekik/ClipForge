@@ -140,6 +140,10 @@ Known issues and notes:
 
 **Still to verify (testing was held to the end on 2026-12-18):** build one Studio look with each builder (Chalkboard was the planned test style): Claude Code, Antigravity, NVIDIA step-5 API; the Settings picker lists the agents and their models; the Looks sheet footnote and "X builds the look" text show the right builder; `swift test`; then install, tag v0.6.1 and push.
 
+### New icon and DMG (0.6.1)
+
+App icon redrawn from the owner's reference ("Glossy ClipForge Studio Icon"): artwork only (no text) on deep violet, in `Support/AppIcon.icon/Assets/artwork.png`; `swift scripts/make-icon.swift <reference.png> <out.png>` recreates it. `make-dmg.sh` now leaves out unfinished looks (no `poster.png`). `build/ClipForge-0.6.1.dmg` (214 MB, every style package + 3 finished looks) was made on 2026-12-18 and copied to `~/Desktop`. Installed in /Applications.
+
 ### 1-minute default (0.6.1)
 
 New videos default to 1 minute (`FacelessRequest.minutes`, `ChannelPreset.minutes`, CLI `--minutes` defaults). A saved channel preset still at 9 minutes is moved to 1 once (`AppSettings.defaultsVersion` = 1), so a later deliberate 9 is kept.
