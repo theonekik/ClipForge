@@ -115,3 +115,19 @@ let sample = [
     #expect(Studio.claudeError(log)?.contains("5-hour limit") == true)
     #expect(Studio.claudeError(#"{"type":"result","is_error":false,"result":"ok"}"#) == nil)
 }
+
+@Test func scriptWriterUnwrapsJSONReplies() {
+    let r = ScriptWriter.split(#"{"title": "Your Life in 2034", "narration": "Ten years from now.\n\nIt changes."}"#, fallbackTitle: "x")
+    #expect(r.title == "Your Life in 2034")
+    #expect(r.script == "Ten years from now.\n\nIt changes.")
+    #expect(ScriptWriter.clean("```json\n{\"narration\": \"Hi there.\"}\n```") == "Hi there.")
+    #expect(ScriptWriter.split("TITLE: A\nPlain words.", fallbackTitle: "x").script == "Plain words.")
+}
+
+@Test func scriptWriterStripsBrokenJSONAndThinking() {
+    #expect(ScriptWriter.clean(#"{",</think>Half of all office work."#) == "Half of all office work.")
+    #expect(ScriptWriter.clean(#"{"text": "AI will detect cancer."#) == "AI will detect cancer.")
+    #expect(ScriptWriter.clean(#"{", ": "Eighty-five million jobs."}"#) == "Eighty-five million jobs.")
+    #expect(ScriptWriter.clean(#"{": ": "}AI can process data."#) == "AI can process data.")
+    #expect(ScriptWriter.clean("Plain \"quoted\" words.") == "Plain \"quoted\" words.")
+}

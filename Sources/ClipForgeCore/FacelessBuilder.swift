@@ -76,8 +76,43 @@ public struct ScriptWriter: Sendable {
         var chapters: [Chapter]
     }
 
+    /// Models sometimes answer in JSON even when asked for plain text
+    /// ({"title": …, "narration": …}): take the words out of it.
+    static func unwrapJSON(_ reply: String) -> (title: String?, text: String)? {
+        let t = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = t.hasPrefix("```") ? t.components(separatedBy: "\n").dropFirst().joined(separator: "\n") : t
+        guard body.trimmingCharacters(in: .whitespaces).hasPrefix("{"), let json = extractJSONObject(body),
+              let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return nil }
+        func text(_ v: Any?) -> String? {
+            if let s = v as? String, !s.isEmpty { return s }
+            if let a = v as? [Any] {
+                let parts = a.compactMap { ($0 as? String) ?? text(($0 as? [String: Any])?["text"] ?? ($0 as? [String: Any])?["narration"]) }
+                return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+            }
+            return nil
+        }
+        for key in ["narration", "script", "text", "content", "body", "paragraphs"] {
+            if let words = text(obj[key]) { return (obj["title"] as? String, words) }
+        }
+        return nil
+    }
+
+    /// Removes what a model leaks around its narration: reasoning (`…</think>`)
+    /// and the remains of a JSON wrapper (`{"text": "…"}`) it didn't finish.
+    static func stripLeaks(_ s: String) -> String {
+        var t = s
+        if let r = t.range(of: "</think>", options: .backwards) { t = String(t[r.upperBound...]) }
+        t = t.replacingOccurrences(of: #"<think>[\s\S]*$"#, with: "", options: .regularExpression)
+        let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{") || trimmed.hasPrefix("\"") else { return t }
+        t = trimmed.replacingOccurrences(of: #"^(?:"\w*"\s*:|[\s"{}\[\]:,])+"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"[\s"}\]]+$"#, with: "", options: .regularExpression)
+        return t.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\\"", with: "\"")
+    }
+
     static func clean(_ s: String) -> String {
-        s.components(separatedBy: "\n")
+        let s = stripLeaks(unwrapJSON(s)?.text ?? s)
+        return s.components(separatedBy: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") && !$0.hasPrefix("TITLE:") }
             .joined(separator: "\n")
             .replacingOccurrences(of: "**", with: "")
@@ -86,6 +121,7 @@ public struct ScriptWriter: Sendable {
 
     static func split(_ reply: String, fallbackTitle: String) -> (title: String, script: String) {
         var title = String(fallbackTitle.prefix(60))
+        if let j = unwrapJSON(reply) { return (j.title.map { String($0.prefix(80)) } ?? title, clean(j.text)) }
         for line in reply.components(separatedBy: "\n") where line.hasPrefix("TITLE:") {
             title = line.dropFirst(6).trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"")))
         }
