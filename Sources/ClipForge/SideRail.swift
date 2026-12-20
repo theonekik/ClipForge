@@ -170,7 +170,7 @@ struct StylesPage: View {
     private func canApply(_ c: LookChoice) -> Bool {
         switch c {
         case .ready(let id): id != model.project.faceless?.look
-        case .studio: StudioBuilder.available && model.project.faceless?.voiceTrack != nil
+        case .studio(let s): Studio.canPrepare(s) && model.project.faceless?.voiceTrack != nil
         }
     }
 

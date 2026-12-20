@@ -23,7 +23,19 @@ func option(_ name: String) -> String? {
     guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
     return args[i + 1]
 }
-let settings = AppSettings.load()
+// Allow isolated CLI runs against a local server without editing saved providers.
+let settings: AppSettings = {
+    var settings = AppSettings.load()
+    let env = ProcessInfo.processInfo.environment
+    if let model = env["CLIPFORGE_LOCAL_MODEL"], !model.isEmpty,
+       let port = UInt16(env["CLIPFORGE_LOCAL_PORT"] ?? "8080"), port > 0 {
+        let local = ModelProfile(id: "local-test", name: "Local", baseURL: "http://127.0.0.1:\(port)/v1",
+                                 model: model, vision: false, needsKey: false)
+        settings.models = [local]
+        settings.taskModels = ["planning": local.id, "writing": local.id]
+    }
+    return settings
+}()
 func parseVoice(_ v: String) -> VoiceChoice {
     let parts = v.split(separator: ":", maxSplits: 1).map(String.init)
     return VoiceChoice(engine: parts[0], voice: parts.count > 1 ? parts[1] : nil)
@@ -467,6 +479,7 @@ Spike.run { try await UsageLog.$sink.withValue(UsageLog.Sink(project: package.ur
         print(String(format: "look %@ in %.0f s at %@", r.lookID, Date().timeIntervalSince(t0), r.folder.path))
         for p in r.problems { print("  problem: \(p)") }
         for s in r.stills { print("  still: \(s.path)") }
+        if !r.problems.isEmpty { exit(1) }
 
     case "shorts":
         // shorts <long project> [--count 3] [--no-design] [--export]

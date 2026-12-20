@@ -33,7 +33,7 @@ public struct StillMaker {
     /// Three thumbnail options, each a few punchy words over a strong moment.
     public func thumbnails(_ project: Project, count: Int = 3) async throws -> [URL] {
         let (video, shots) = try source(project, prefer: .landscape16x9)
-        let reply = try await ask("""
+        let prompt = """
         Video title: \(project.title)
         Moments (index, seconds, words spoken):
         \(shots.prefix(80).map { "\($0.i). \(Int($0.t))s: \($0.text)" }.joined(separator: "\n"))
@@ -41,9 +41,10 @@ public struct StillMaker {
         Design \(count) different YouTube thumbnails. Each: 2-4 words of big text that create curiosity (not the title repeated), \
         and the index of the moment whose picture fits best. One word may be the accent. Reply with JSON only: \
         {"thumbnails": [{"text": "...", "accent": "<one word of the text>", "moment": n}]}
-        """, step: "Thumbnails")
-        let list = (reply["thumbnails"] as? [[String: Any]] ?? []).prefix(count)
-        guard !list.isEmpty else { throw Failure.invalid("the model didn't suggest thumbnails") }
+        """
+        let reply = try await optionalPlan(prompt, step: "Thumbnails")
+        let proposed = (reply["thumbnails"] as? [[String: Any]] ?? []).filter { !($0["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let list = Array((proposed.isEmpty ? Self.localThumbnails(title: project.title, shots: shots, count: count) : proposed).prefix(max(0, count)))
         let dir = package.exports.appendingPathComponent("thumbnails")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let grab = try await frames(project, aspect: .landscape16x9, video: video)
@@ -72,7 +73,7 @@ public struct StillMaker {
     public func carousel(_ project: Project, live: Bool = false) async throws -> [URL] {
         let (video, shots) = try source(project, prefer: .portrait9x16)
         let script = project.faceless?.chapters.map { "## \($0.title)\n\($0.text)" }.joined(separator: "\n\n") ?? ""
-        let reply = try await ask("""
+        let prompt = """
         Turn this video into an Instagram carousel of 6 to 8 slides. Slide 1 is a hook that makes people swipe; the middle \
         slides each carry one idea in at most 18 words; the last slide is a short takeaway. Pick for each slide the moment \
         whose picture fits. Reply with JSON only: {"slides": [{"head": "<max 6 words>", "body": "<max 18 words or empty>", "moment": n}]}
@@ -83,9 +84,10 @@ public struct StillMaker {
 
         Moments (index, seconds, words):
         \(shots.prefix(80).map { "\($0.i). \(Int($0.t))s: \($0.text)" }.joined(separator: "\n"))
-        """, step: "Carousel")
-        let slides = reply["slides"] as? [[String: Any]] ?? []
-        guard !slides.isEmpty else { throw Failure.invalid("the model didn't plan the slides") }
+        """
+        let reply = try await optionalPlan(prompt, step: "Carousel")
+        let proposed = (reply["slides"] as? [[String: Any]] ?? []).filter { !($0["head"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let slides = proposed.isEmpty ? Self.localSlides(title: project.title, shots: shots) : proposed
         let dir = package.exports.appendingPathComponent("carousel")
         try? FileManager.default.removeItem(at: dir)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -216,6 +218,35 @@ public struct StillMaker {
         }
         guard !shots.isEmpty else { throw Failure.needsExport }
         return (video, shots)
+    }
+
+    /// The finished film and its narration provide a dependable local plan.
+    static func localThumbnails(title: String, shots: [(i: Int, t: Double, text: String)], count: Int) -> [[String: Any]] {
+        guard !shots.isEmpty else { return [] }
+        return (0..<max(0, count)).map { n in
+            let shot = shots[min(shots.count - 1, n * shots.count / max(1, count))]
+            let words = (n == 0 ? title : shot.text).split(whereSeparator: \.isWhitespace).prefix(5).joined(separator: " ")
+            return ["text": words.isEmpty ? title : words, "moment": shot.i]
+        }
+    }
+
+    static func localSlides(title: String, shots: [(i: Int, t: Double, text: String)]) -> [[String: Any]] {
+        guard !shots.isEmpty else { return [] }
+        let total = min(8, max(1, shots.count))
+        return (0..<total).map { n in
+            let shot = shots[min(shots.count - 1, n * shots.count / total)]
+            let words = shot.text.split(whereSeparator: \.isWhitespace).map(String.init)
+            let head = n == 0 ? title : words.prefix(6).joined(separator: " ")
+            let body = n == 0 ? words.prefix(18).joined(separator: " ") : words.dropFirst(6).prefix(18).joined(separator: " ")
+            return ["head": head, "body": body, "moment": shot.i]
+        }
+    }
+
+    private func optionalPlan(_ prompt: String, step: String) async throws -> [String: Any] {
+        guard let model = settings.model(for: .planning), model.isReady, model.needsKey else { return [:] }
+        do { return try await ask(prompt, step: step) }
+        catch is CancellationError { throw CancellationError() }
+        catch { return [:] }
     }
 
     private func ask(_ prompt: String, step: String) async throws -> [String: Any] {

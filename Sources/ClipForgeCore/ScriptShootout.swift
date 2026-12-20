@@ -56,7 +56,7 @@ public struct ScriptShootout: Sendable {
     /// Other strong models the same provider serves with the same key, fast ones
     /// first, with thinking off: stand-ins when the chosen model is slow or busy.
     public static func alternates(of base: ModelProfile, count: Int) async -> [ModelProfile] {
-        guard let endpoint = base.endpoint else { return [] }
+        guard let endpoint = base.endpoint, !["127.0.0.1", "localhost", "::1"].contains(endpoint.baseURL.host ?? "") else { return [] }
         let preferred = ["qwen", "kimi", "glm", "deepseek", "minimax", "step-", "llama-4", "mistral-large", "nemotron-3-ultra", "gemini", "claude", "gpt"]
         let offered = ((try? await ModelClient(endpoint).availableModels()) ?? []).map(\.id).filter { ModelClient.isChatModel($0) }
         var out: [ModelProfile] = []

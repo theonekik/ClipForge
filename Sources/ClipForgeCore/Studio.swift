@@ -60,6 +60,8 @@ public enum Studio {
         /// (Every look Studio builds is checked in both shapes.) Read once, in `styles()`.
         public var madeFor: [String] = []
 
+        public var isPrepared: Bool { PreparedStudioLook(rawValue: id) != nil }
+
         static func shapes(in guide: URL) -> [String] {
             guard let text = try? String(contentsOf: guide, encoding: .utf8).lowercased() else { return [] }
             let tall = ["9:16", "vertical", "shorts", "reels", "tiktok", "portrait"].contains { text.contains($0) }
@@ -99,15 +101,28 @@ public enum Studio {
                                  source: repo, guide: guide, folder: dir, poster: nil))
             }
         }
+        // The prepared recipes are bundled. They work even before the skill libraries are downloaded.
+        for recipe in PreparedStudioLook.allCases where !out.contains(where: { $0.id == recipe.rawValue }) {
+            let dir = lemo.appendingPathComponent(recipe.rawValue.split(separator: "/").last.map(String.init) ?? "")
+            out.append(Style(id: recipe.rawValue, name: recipe.name, category: "Explainer", summary: recipe.summary,
+                             source: "lemo-opuscar", guide: dir.appendingPathComponent("STYLE.md"), folder: dir, poster: nil))
+        }
         out += StyleLibrary.importedStyles()
         let hidden = StyleLibrary.hidden()
         for i in out.indices {
-            out[i].madeFor = Style.shapes(in: out[i].guide)
+            if let recipe = PreparedStudioLook(rawValue: out[i].id) {
+                out[i].madeFor = ["16:9", "9:16"]
+                out[i].poster = recipe.poster ?? out[i].poster
+            } else {
+                out[i].madeFor = Style.shapes(in: out[i].guide)
+            }
             // A picture the skill ships anywhere in its folder, else a drawn sketch.
             if out[i].poster == nil { out[i].poster = StyleLibrary.poster(in: out[i].folder, anyPicture: true) ?? StylePosters.sketch(for: out[i].id) }
         }
         return out.filter { !hidden.contains($0.id) }.sorted { ($0.category, $0.name) < ($1.category, $1.name) }
     }
+
+    public static func canPrepare(_ style: Style) -> Bool { style.isPrepared || StudioBuilder.available }
 
     /// A free look id for a style ("studio-art-deco", "studio-art-deco-2", …).
     public static func newLookID(for style: Style, taken: Set<String>) -> String {
@@ -181,10 +196,15 @@ public enum Studio {
 
     public static func makeLook(style: Style, id: String, builtInLooks: URL, sample: [String: JSONValue],
                                 model: String? = nil, settings: AppSettings = .load(),
+                                destinationRoot: URL = LookCatalog.userRoot,
                                 status: @escaping @Sendable (String) async -> Void = { _ in }) async throws -> Result {
+        if let recipe = PreparedStudioLook(rawValue: style.id) {
+            return try await prepare(recipe, style: style, id: id, builtInLooks: builtInLooks,
+                                     sample: sample, destinationRoot: destinationRoot, status: status)
+        }
         let builders = StudioBuilder.ordered(settings: settings, claudeModel: model)
         guard !builders.isEmpty else { throw StudioError.noBuilder }
-        let dir = LookCatalog.userRoot.appendingPathComponent(id)
+        let dir = destinationRoot.appendingPathComponent(id)
         let fm = FileManager.default
         try fm.createDirectory(at: dir.appendingPathComponent("reference"), withIntermediateDirectories: true)
         // The reference look: a complete, working example of the contract.
@@ -194,15 +214,7 @@ public enum Studio {
             try? fm.removeItem(at: to)
             try fm.copyItem(at: ref.appendingPathComponent(f), to: to)
         }
-        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        for (name, aspect) in [("16x9", AspectPreset.landscape16x9), ("9x16", .portrait9x16)] {
-            var p = sample
-            let f = aspect.format(fps: 30)
-            p["width"] = .number(Double(f.width)); p["height"] = .number(Double(f.height))
-            p["orientation"] = .string(f.width > f.height ? "landscape" : "portrait")
-            p["safeTop"] = .number(aspect.safeArea.top); p["safeBottom"] = .number(aspect.safeArea.bottom)
-            try enc.encode(JSONValue.object(p)).write(to: dir.appendingPathComponent("reference/sample-params-\(name).json"))
-        }
+        try writeSamples(sample, to: dir)
         try brief(style: style, id: id).write(to: dir.appendingPathComponent("BRIEF.md"), atomically: true, encoding: .utf8)
 
         var failures: [String] = []
@@ -226,7 +238,8 @@ public enum Studio {
                         return Result(lookID: id, folder: dir, stills: check.stills, problems: [])
                     }
                 }
-                return Result(lookID: id, folder: dir, stills: [], problems: problems)
+                failures.append("\(builder): " + problems.prefix(3).joined(separator: "; "))
+                await status("\(builder)'s look did not pass checks, trying the next builder")
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -236,6 +249,47 @@ public enum Studio {
             }
         }
         throw StudioError.failed(failures.joined(separator: "\n"))
+    }
+
+    private static func writeSamples(_ sample: [String: JSONValue], to dir: URL) throws {
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("reference"), withIntermediateDirectories: true)
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        for (name, aspect) in [("16x9", AspectPreset.landscape16x9), ("9x16", .portrait9x16)] {
+            var p = sample
+            let f = aspect.format(fps: 30)
+            p["width"] = .number(Double(f.width)); p["height"] = .number(Double(f.height))
+            p["orientation"] = .string(f.width > f.height ? "landscape" : "portrait")
+            p["safeTop"] = .number(aspect.safeArea.top); p["safeBottom"] = .number(aspect.safeArea.bottom)
+            try enc.encode(JSONValue.object(p)).write(to: dir.appendingPathComponent("reference/sample-params-\(name).json"))
+        }
+    }
+
+    private static func prepare(_ recipe: PreparedStudioLook, style: Style, id: String, builtInLooks: URL,
+                                sample: [String: JSONValue], destinationRoot: URL,
+                                status: @escaping @Sendable (String) async -> Void) async throws -> Result {
+        let fm = FileManager.default
+        guard !id.isEmpty, id != ".", id != "..", !id.contains("/") else { throw StudioError.failed("Invalid look ID") }
+        let folder = destinationRoot.appendingPathComponent(id)
+        let stage = destinationRoot.appendingPathComponent(".prepare-\(UUID().uuidString)")
+        guard !fm.fileExists(atPath: folder.path) else { throw StudioError.failed("A look with this ID already exists") }
+        defer { try? fm.removeItem(at: stage) }
+        await status("Preparing \(style.name) locally (no coding model)")
+        try recipe.write(style: style, id: id, builtInLooks: builtInLooks, folder: stage)
+        try writeSamples(sample, to: stage)
+        await status("Checking the look in both shapes")
+        let result = try await check(folder: stage, id: id)
+        try Task.checkCancellation()
+        guard result.problems.isEmpty else {
+            return Result(lookID: id, folder: folder, stills: [], problems: result.problems)
+        }
+        guard let poster = result.stills.first(where: { $0.lastPathComponent == "16x9-1.png" }) else {
+            throw StudioError.failed("No preview was rendered")
+        }
+        try fm.copyItem(at: poster, to: stage.appendingPathComponent("poster.png"))
+        try fm.moveItem(at: stage, to: folder)
+        return Result(lookID: id, folder: folder,
+                      stills: result.stills.map { folder.appendingPathComponent("check").appendingPathComponent($0.lastPathComponent) },
+                      problems: [])
     }
 
     /// Asks Claude Code to improve a look it made, from notes (what a person saw
@@ -280,7 +334,11 @@ public enum Studio {
         var stills: [URL] = []
         for (name, aspect) in [("16x9", AspectPreset.landscape16x9), ("9x16", .portrait9x16)] {
             guard let pdata = try? Data(contentsOf: folder.appendingPathComponent("reference/sample-params-\(name).json")),
-                  let params = try? JSONSerialization.jsonObject(with: pdata) as? [String: Any] else { continue }
+                  let params = try? JSONSerialization.jsonObject(with: pdata) as? [String: Any],
+                  let shots = params["shots"] as? [[String: Any]], !shots.isEmpty else {
+                problems.append("\(name): missing or invalid sample params")
+                continue
+            }
             let format = aspect.format(fps: 30)
             let r = TemplateRenderer(format: format)
             let duration: Double
@@ -288,9 +346,12 @@ public enum Studio {
                 duration = try await r.load(page: folder.appendingPathComponent(page), servedFrom: folder.deletingLastPathComponent().deletingLastPathComponent(),
                                             params: params, timeout: .seconds(30))
             } catch { problems.append("\(name): the page never became ready (\(error))"); continue }
-            if duration <= 0 { problems.append("\(name): DUR is 0") }
+            guard duration.isFinite, duration > 0 else {
+                problems.append("\(name): invalid duration")
+                continue
+            }
             var blank = 0
-            for (k, t) in [0.8, duration * 0.25, duration * 0.5, duration * 0.8].enumerated() {
+            for (k, t) in [min(0.8, duration * 0.1), duration * 0.25, duration * 0.5, duration * 0.8].enumerated() {
                 guard let image = try? await r.frame(at: t) else { problems.append("\(name): render(\(t)) failed"); continue }
                 if Self.isFlat(image) { blank += 1 }
                 if k > 0, Self.inkShare(image) < 0.04 {
@@ -298,15 +359,21 @@ public enum Studio {
                 }
                 let url = checkDir.appendingPathComponent("\(name)-\(k).png")
                 Self.writePNG(image, to: url); stills.append(url)
-                for box in (try? await r.texts(at: t)) ?? [] {
+                let boxes = (try? await r.texts(at: t)) ?? []
+                if look.preparedRenderer == "board-v1", boxes.isEmpty {
+                    problems.append("\(name) at \(String(format: "%.1f", t)) s: board has no visible text")
+                }
+                for box in boxes {
                     let x0 = (box["x0"] as? NSNumber)?.doubleValue ?? 0, x1 = (box["x1"] as? NSNumber)?.doubleValue ?? 0
                     let y0 = (box["y0"] as? NSNumber)?.doubleValue ?? 0, y1 = (box["y1"] as? NSNumber)?.doubleValue ?? 0
-                    if x0 < -2 || y0 < -2 || x1 > Double(format.width) + 2 || y1 > Double(format.height) + 2 {
-                        problems.append("\(name) at \(String(format: "%.1f", t)) s: text \"\(box["text"] ?? "")\" runs off the frame")
+                    let top = look.preparedRenderer == "board-v1" ? Double(format.height) * aspect.safeArea.top : 0
+                    let bottom = look.preparedRenderer == "board-v1" ? Double(format.height) * (1 - aspect.safeArea.bottom) : Double(format.height)
+                    if x0 < -2 || y0 < top - 2 || x1 > Double(format.width) + 2 || y1 > bottom + 2 {
+                        problems.append("\(name) at \(String(format: "%.1f", t)) s: text \"\(box["text"] ?? "")\" runs outside the safe text area")
                     }
                 }
             }
-            if blank >= 2 { problems.append("\(name): frames are blank or one flat colour") }
+            if blank >= (look.preparedRenderer == "board-v1" ? 1 : 2) { problems.append("\(name): frames are blank or one flat colour") }
             if (try? await r.events())?.isEmpty ?? true { problems.append("\(name): window.EV has no sound cues") }
         }
         return (stills, problems)

@@ -255,6 +255,8 @@ public struct Look: Codable, Hashable, Sendable, Identifiable {
     public var rules: [String]
     /// What each shot's params mean, for the planning model.
     public var shotFields: [String: String]?
+    /// Optional renderer contract for locally prepared looks. Older looks decode unchanged.
+    public var preparedRenderer: String? = nil
 
     public func shotRange(for aspect: AspectPreset) -> (min: Double, max: Double) {
         let key = aspect == .landscape16x9 ? "landscape" : "portrait"
@@ -276,7 +278,7 @@ public struct LookCatalog: Sendable {
         self.root = root
         var found: [String: (Look, URL)] = [:]
         for r in [root] + (includeUser ? [Self.userRoot] : []) {
-            let dirs = (try? FileManager.default.contentsOfDirectory(at: r, includingPropertiesForKeys: nil)) ?? []
+            let dirs = (try? FileManager.default.contentsOfDirectory(at: r, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
             for dir in dirs {
                 guard let data = try? Data(contentsOf: dir.appendingPathComponent("look.json")) else { continue }
                 do { let l = try JSONDecoder().decode(Look.self, from: data); found[l.id] = (l, dir) }

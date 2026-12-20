@@ -22,7 +22,7 @@ final class ShotThumbnails {
         let keep = Set(plan.shots.map(\.id))
         images = images.filter { keep.contains($0.key) }
         let portrait = aspect == .portrait9x16 || aspect == .portrait4x5
-        let format = RenderFormat(width: portrait ? 360 : 640, height: portrait ? 640 : 360, fps: 30)
+        let format = RenderFormat(width: portrait ? 180 : 320, height: portrait ? 320 : 180, fps: 30)
         let params = FacelessExporter(package: package, templates: templates, looks: looks)
             .filmParams(plan: plan, project: project, look: look, aspect: aspect, format: format)
         let timings = plan.timings()

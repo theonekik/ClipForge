@@ -5,12 +5,17 @@
 # Run after `swift build` and before running anything from .build.
 set -e
 cd "$(dirname "$0")/.."
+build_dir="${CLIPFORGE_BUILD_DIR:-.build}"
 identity=$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/{print $2; exit}')
-[ -z "$identity" ] && { echo "no Apple Development identity; not signing"; exit 0; }
-for f in .build/debug/ClipForge .build/release/ClipForge; do
+if [ -z "$identity" ]; then
+    echo "no Apple Development identity; not signing"
+    [ "${CLIPFORGE_REQUIRE_SIGNING:-0}" = 1 ] && exit 1
+    exit 0
+fi
+for f in "$build_dir/debug/ClipForge" "$build_dir/release/ClipForge"; do
     [ -f "$f" ] && codesign --force --timestamp=none --identifier app.clipforge.ClipForge --sign "$identity" "$f"
 done
-for f in .build/debug/clipforge-cli .build/release/clipforge-cli; do
+for f in "$build_dir/debug/clipforge-cli" "$build_dir/release/clipforge-cli"; do
     [ -f "$f" ] && codesign --force --timestamp=none --identifier app.clipforge.cli --sign "$identity" "$f"
 done
-echo "signed dev builds with $identity"
+echo "signed dev builds"

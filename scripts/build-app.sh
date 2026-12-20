@@ -6,7 +6,8 @@ config=${1:-release}
 # Use Xcode's SDK (the Command Line Tools default can point at a missing SDK).
 export SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
 swift build -c $config --product ClipForge
-bin=$(swift build -c $config --show-bin-path)
+./scripts/dev-sign.sh
+bin=.build/$config
 
 app=build/ClipForge.app
 rm -rf $app
@@ -49,7 +50,8 @@ identity=$(security find-identity -v -p codesigning | awk -F'"' '/Apple Developm
 codesign --force --options runtime --timestamp=none --sign "${identity:--}" $app
 # The command-line tool too, with the same identity, so the Keychain trusts both.
 swift build -c release --product clipforge-cli >/dev/null
-cli=$(swift build -c release --show-bin-path)/clipforge-cli
+./scripts/dev-sign.sh
+cli=.build/release/clipforge-cli
 codesign --force --timestamp=none --identifier app.clipforge.cli --sign "${identity:--}" $cli
 echo "built $app (signed: ${identity:-ad hoc})"
 # Local builds too, so running them never triggers Keychain prompts.

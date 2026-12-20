@@ -467,7 +467,7 @@ struct FacelessForm: View {
                     let studio: Studio.Style? = if case .studio(let s) = look { s } else { nil }
                     failure = nil
                     Task {
-                        await model.createFaceless(req)
+                        await model.createFaceless(req, preparedStyle: studio?.isPrepared == true ? studio : nil)
                         // Show a failure here, in the sheet, with everything you typed kept.
                         if let e = model.errorMessage, model.showNewVideo { failure = e; model.errorMessage = nil; return }
                         // A Studio style: the video starts in the default look and switches when the new one is built.

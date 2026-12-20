@@ -66,13 +66,30 @@ public struct ScriptWriter: Sendable {
             do {
                 let limit = 60 + r.minutes * 25   // longer videos have more chapters to write
                 let made = try await ScriptShootout.limited(seconds: limit) {
-                    try await ScriptWriter(profile: w).write(r, outline: outline, hook: hook, status: status)
+                    try await ScriptShootout.retrying {
+                        let result = try await ScriptWriter(profile: w).write(r, outline: outline, hook: hook, status: status)
+                        guard !Self.echoesInstructions(result.script) else {
+                            throw ExplainerGenerator.Failure.invalid("The writer returned instructions instead of narration")
+                        }
+                        let expected = Int(r.minutes * r.wordsPerMinute)
+                        guard Self.wordCount(result.script) >= max(1, expected * 2 / 3) else {
+                            throw ExplainerGenerator.Failure.invalid("The script is too short for the requested video length")
+                        }
+                        return result
+                    }
                 }
                 return (made.title, made.script, w.name)
             } catch is CancellationError { throw CancellationError() }
             catch { last = error; FileHandle.standardError.write(Data("writer \(w.name) failed: \(String(describing: error).prefix(300))\n".utf8)) }
         }
         throw last
+    }
+
+    static func echoesInstructions(_ text: String) -> Bool {
+        let normalized = text.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return normalized.contains("you write narration for faceless youtube videos")
+            || normalized.contains("first line: title: <a click-worthy title")
+            || normalized.range(of: #"write a narration of [0-9]+ words \(no more than"#, options: .regularExpression) != nil
     }
 
     /// Measured on finished videos (words ÷ narrated minutes, pauses included).
@@ -94,13 +111,40 @@ public struct ScriptWriter: Sendable {
             throw ExplainerGenerator.Failure.noModel("script writing")
         }
         let client = ModelClient(endpoint, step: "Script writing")
-        let words = Int(r.minutes * r.wordsPerMinute)
+        // Short, simple-model narration often speaks faster than the average voice rate.
+        let basicLocal = !profile.needsKey && profile.kind == .openAICompatible
+        let words = Int(r.minutes * r.wordsPerMinute * (basicLocal && r.minutes <= 2.5 ? 1.18 : 1))
         let style = """
         You write narration for faceless YouTube videos\(r.lookName.isEmpty ? "" : " illustrated in the style \"\(r.lookName)\"").
         Rules: spoken English, short sentences, concrete examples and numbers, one idea per paragraph, no stage directions, \
         no emojis, no "in this video". Open with a hook in the first two sentences: the most surprising fact or a sharp question. \
         Keep a curiosity gap open until the end. End with one memorable line, not a sales pitch.\(r.audience.isEmpty ? "" : " Audience: \(r.audience).")
         """
+        // Basic keyless local models respond more reliably to a short, direct prompt.
+        if r.minutes <= 2.5, !profile.needsKey, profile.kind == .openAICompatible, given == nil, hook == nil {
+            await status("Writing the script")
+            let reply = try await ScriptShootout.retrying {
+                try await client.complete(system: "Write a factual voiceover script. Output only the script.", messages: [ChatMessage(.user,
+                    "Write about \(words) words about: \(r.idea). Write at least \(max(4, words / 15)) complete sentences in several paragraphs.")], maxTokens: words * 3 + 400)
+            }
+            var script = Self.tidy(Self.clean(reply), maxWords: words)
+            for _ in 0..<3 where Self.wordCount(script) < Int(Double(words) * 0.9) {
+                let remaining = max(25, words - Self.wordCount(script))
+                await status("Adding details to reach the requested length")
+                let existing = script
+                let continuation = try await ScriptShootout.retrying {
+                    try await client.complete(system: "Write a factual voiceover script. Output only new narration.", messages: [ChatMessage(.user,
+                        "Continue this script about \(r.idea). Add about \(remaining) words with new details. Do not repeat the existing text. Write complete sentences.\n\n\(existing)")], maxTokens: remaining * 4 + 200)
+                }
+                let extra = Self.tidy(Self.clean(continuation), maxWords: remaining * 2)
+                guard !extra.isEmpty, !Self.echoesInstructions(extra), !existing.lowercased().contains(extra.lowercased()) else { break }
+                script = Self.tidy(existing + "\n\n" + extra, maxWords: words)
+            }
+            guard Self.wordCount(script) >= Int(Double(words) * 0.9) else {
+                throw ExplainerGenerator.Failure.invalid("The local model could not write enough narration for the requested length")
+            }
+            return (r.idea, script)
+        }
         // Short videos: one pass.
         if r.minutes <= 2.5 {
             if let given, let hook {

@@ -31,7 +31,7 @@ public struct ShotDesigner: Sendable {
         self.look = look; self.templates = templates
         let first = settings.model(for: .planning)
         profile = first
-        backups = settings.models.filter { m in
+        backups = look.preparedRenderer == "board-v1" ? [] : settings.models.filter { m in
             m.isReady && m.enabled && m.endpoint?.baseURL.host?.hasPrefix("127.") != true
                 && !(m.id == first?.id && m.model == first?.model)
         }
@@ -41,12 +41,19 @@ public struct ShotDesigner: Sendable {
     public func design(_ plan: inout FacelessPlan, title: String, only: Set<Int>? = nil,
                        status: @Sendable (String) async -> Void = { _ in }) async throws -> Report {
         guard let profile, profile.isReady, let endpoint = profile.endpoint else {
+            if look.preparedRenderer == "board-v1" {
+                let count = plan.shots.indices.filter { only?.contains($0) ?? true }.count
+                await status("Using local board layouts (no planning model)")
+                return Report(kept: count, model: "local board renderer", notes: ["No planning model available"])
+            }
             throw ExplainerGenerator.Failure.noModel("scene planning")
         }
         var chain: [(name: String, client: ModelClient)] = [(profile.name, ModelClient(endpoint, step: "Shot design"))]
         // Stand-ins from the same provider (same key, often the fastest way out), then your other providers.
-        for b in await ScriptShootout.alternates(of: profile, count: 2) + backups {
-            if let e = b.endpoint { chain.append((b.name, ModelClient(e, step: "Shot design"))) }
+        if look.preparedRenderer != "board-v1" {
+            for b in await ScriptShootout.alternates(of: profile, count: 2) + backups {
+                if let e = b.endpoint { chain.append((b.name, ModelClient(e, step: "Shot design"))) }
+            }
         }
         var current = 0
         var report = Report(model: profile.name)
@@ -55,13 +62,19 @@ public struct ShotDesigner: Sendable {
         let indices = plan.shots.indices.filter { only?.contains($0) ?? true }
         var castNotes: [String: String] = [:]   // who → what they stand for, so later batches reuse them
         var start = 0
+        let boardDeadline = Date().addingTimeInterval(30)
         while start < indices.count {
-            let batch = Array(indices[start..<min(indices.count, start + batchSize)])
-            start += batchSize
+            let size = look.preparedRenderer == "board-v1" ? min(max(batchSize, 1), 4) : max(batchSize, 1)
+            let batch = Array(indices[start..<min(indices.count, start + size)])
+            start += size
             await status("Designing shots \(batch.first! + 1)–\(batch.last! + 1) of \(plan.shots.count)")
             var lines: [String] = []
             for i in batch {
                 let words = plan.words(of: i)
+                if look.preparedRenderer == "board-v1" {
+                    lines.append("\(i + 1). " + words.map(\.text).joined(separator: " "))
+                    continue
+                }
                 let p = words.first?.paragraph ?? 0
                 let chapter = p < map.count && map[p] < plan.chapters.count ? plan.chapters[map[p]].title : ""
                 lines.append(String(format: "%d. [%.1fs, chapter: %@] %@", i + 1, timings[i].end - timings[i].start,
@@ -69,14 +82,21 @@ public struct ShotDesigner: Sendable {
             }
             // Neighbouring lines for context, not to design.
             let before = batch.first! > 0 ? plan.words(of: batch.first! - 1).map(\.text).joined(separator: " ") : ""
-            let user = """
+            let user = look.preparedRenderer == "board-v1" ? lines.joined(separator: "\n") : """
             Video: \(title)
             \(castNotes.isEmpty ? "" : "Characters so far (keep using them for the same people): " + castNotes.map { "\($0.key) = \($0.value)" }.sorted().joined(separator: "; ") + "\n")\(before.isEmpty ? "" : "The line before: \(before)\n")
             Shots to design (number. [length, chapter] narration):
             \(lines.joined(separator: "\n"))
             """
             var reply: [Int: [String: JSONValue]]?
-            let system = systemPrompt(first: batch.first == 0), count = batch.count, seconds = batchSeconds
+            let system = systemPrompt(first: batch.first == 0), count = batch.count
+            let seconds = look.preparedRenderer == "board-v1" ? min(batchSeconds, 8, max(0, boardDeadline.timeIntervalSinceNow)) : batchSeconds
+            if seconds <= 0 {
+                report.kept += indices.count - (start - batch.count)
+                report.notes.append("Remaining shots use local board layouts")
+                await status("Planning time limit reached; using local board layouts")
+                break
+            }
             while reply == nil, current < chain.count {
                 let client = chain[current].client
                 var why = ""
@@ -98,6 +118,12 @@ public struct ShotDesigner: Sendable {
             guard var designed = reply else {
                 report.kept += batch.count
                 report.notes.append("shots \(batch.first! + 1)–\(batch.last! + 1): no usable reply")
+                if look.preparedRenderer == "board-v1" {
+                    report.kept += indices.count - start
+                    report.notes.append("Remaining shots use local board layouts")
+                    await status("Planning model unavailable; using local board layouts")
+                    break
+                }
                 continue
             }
             // Smaller models sometimes slip a line and design shot n from line
@@ -117,6 +143,9 @@ public struct ShotDesigner: Sendable {
                     plan.shots[i].params = cleaned.params
                 } else {
                     var p = cleaned.params
+                    if look.preparedRenderer == "board-v1" {
+                        Self.groundBoard(&p, narration: plan.words(of: i).map(\.text).joined(separator: " "))
+                    }
                     p["overlays"] = p["overlays"].map { Self.pinWords($0, said: plan.words(of: i).map(\.text)) }
                     p["text"] = plan.shots[i].params["text"]
                     plan.shots[i].params = p
@@ -133,9 +162,43 @@ public struct ShotDesigner: Sendable {
         return report
     }
 
+    // Small models sometimes echo prompt metadata or borrow text from adjacent shots.
+    static func groundBoard(_ params: inout [String: JSONValue], narration: String) {
+        func tokens(_ text: String) -> [Substring] {
+            text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        }
+        let source = tokens(narration)
+        func grounded(_ value: JSONValue) -> Bool {
+            guard let text = value.string else { return false }
+            let phrase = tokens(text)
+            return !phrase.isEmpty && source.contains(phrase)
+        }
+        if let title = params["headline"], !grounded(title) { params["headline"] = nil }
+        if case .array(let items)? = params["items"], !items.allSatisfy(grounded) {
+            params["items"] = nil
+        }
+        // Let the renderer extract the complete number, including units, from narration.
+        params["value"] = nil
+    }
+
     // MARK: Prompt
 
     func systemPrompt(first: Bool) -> String {
+        if look.preparedRenderer == "board-v1" {
+            if profile?.needsKey == false && profile?.kind == .openAICompatible {
+                return """
+                Pick one icon for each numbered sentence. Choose from clock, money, person, book, brain, shield, computer, growth, network, bulb, globe, heart, question, cat, phone.
+                Reply only with JSON like {"shots":[{"n":1,"icon":"cat"},{"n":2,"icon":"clock"}]}. Include every sentence number exactly once.
+                """
+            }
+            return """
+            Choose a simple board illustration for each numbered narration line.
+            Reply only with JSON: {"shots":[{"n":1,"headline":"short phrase","layout":"idea","icon":"clock"}]}.
+            Copy the headline and each item verbatim from that line. Keep the headline under 8 words. If it describes a process, comparison, or list, set layout to process, compare, or list and give 2–4 short items.
+            For idea layout, choose an icon: clock, money, person, book, brain, shield, computer, growth, network, bulb, globe, heart, question, cat, phone.
+            One entry per numbered line. No code, markdown, or character descriptions.
+            """
+        }
         let fields: String
         if look.kind == .templates, let templates {
             let allowed = look.templates ?? templates.sceneManifests.map(\.id)
@@ -169,7 +232,7 @@ public struct ShotDesigner: Sendable {
     func ask(_ client: ModelClient, system: String, user: String, count: Int) async throws -> [Int: [String: JSONValue]] {
         var messages = [ChatMessage(.user, user)]
         for attempt in 0..<2 {
-            let reply = try await client.complete(system: system, messages: messages, maxTokens: 900 + count * 260)
+            let reply = try await client.complete(system: system, messages: messages, maxTokens: look.preparedRenderer == "board-v1" ? 300 + count * 140 : 900 + count * 260)
             if let parsed = Self.parse(reply), parsed.count >= max(1, count / 2) { return parsed }
             guard attempt == 0 else { break }
             messages += [ChatMessage(.assistant, reply),
@@ -184,9 +247,10 @@ public struct ShotDesigner: Sendable {
               case .object(let root) = value, case .array(let shots)? = root["shots"] else { return nil }
         var out: [Int: [String: JSONValue]] = [:]
         for s in shots {
-            guard case .object(var o) = s, let n = o["n"]?.number ?? o["id"]?.number ?? o["shot"]?.number else { continue }
+            guard case .object(var o) = s, let n = o["n"]?.number ?? o["id"]?.number ?? o["shot"]?.number,
+                  let index = Int(exactly: n), index > 0, index < Int.max else { continue }
             o["n"] = nil; o["id"] = nil; o["shot"] = nil
-            out[Int(n)] = o
+            out[index] = o
         }
         return out
     }
@@ -253,7 +317,14 @@ public struct ShotDesigner: Sendable {
             return params.isEmpty ? nil : (id, params)
         }
         let known = Set((look.shotFields ?? [:]).keys)
-        let params = fields.filter { known.contains($0.key) }
+        var params = fields.filter { known.contains($0.key) }
+        if look.preparedRenderer == "board-v1" {
+            for key in ["headline", "layout", "icon"] where params[key]?.string == nil { params[key] = nil }
+            if case .array(let items)? = params["items"] {
+                params["items"] = .array(Array(items.filter { $0.string != nil }.prefix(4)))
+            } else { params["items"] = nil }
+            if params["value"]?.string == nil && params["value"]?.number == nil { params["value"] = nil }
+        }
         return params.isEmpty ? nil : (nil, params)
     }
 }

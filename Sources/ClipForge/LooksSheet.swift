@@ -98,9 +98,9 @@ struct LookGallery: View {
                         }
                     }
                     if category != "Ready" {
-                        SectionHeader(title: "Studio styles", detail: "\(StudioBuilder.firstName) builds the look once on your Mac (20–60 min), then it's ready for every video")
+                        SectionHeader(title: "Studio styles", detail: "Prepared styles run locally; other styles need a coding model.")
                             .padding(.top, 10)
-                        if styles.isEmpty {
+                        if !Studio.isSetUp {
                             HStack {
                                 Text("\(Studio.repos.count) style libraries, about 150 MB.").foregroundStyle(.secondary)
                                 Button(downloading ? "Downloading…" : "Download Styles") { download() }.disabled(downloading)
@@ -110,7 +110,7 @@ struct LookGallery: View {
                         LazyVGrid(columns: columns, spacing: 16) {
                             ForEach(shownStyles) { s in
                                 Button { choice = .studio(s) } label: {
-                                    LookCard(name: s.name, detail: s.category, poster: s.poster,
+                                    LookCard(name: s.name, detail: s.isPrepared ? "Local preparation" : s.category, poster: s.poster,
                                              selected: choice == .studio(s), symbol: Self.symbol(s), shapes: s.madeFor)
                                 }
                                 .buttonStyle(.plain).help(s.summary)
@@ -248,7 +248,7 @@ struct LooksSheet: View {
             LookGallery(model: model, choice: $choice)
             Divider()
             HStack {
-                if case .studio = choice, !StudioBuilder.available {
+                if case .studio(let s) = choice, !Studio.canPrepare(s) {
                     Text("Building a style needs Claude Code, Antigravity, Codex or a model in Settings.").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -273,7 +273,7 @@ struct LooksSheet: View {
     private var canApply: Bool {
         switch choice {
         case .ready(let id): id != model.project.faceless?.look
-        case .studio: StudioBuilder.available && model.project.faceless?.voiceTrack != nil
+        case .studio(let s): Studio.canPrepare(s) && model.project.faceless?.voiceTrack != nil
         case nil: false
         }
     }
@@ -299,7 +299,7 @@ struct LookField: View {
         HStack(spacing: 14) {
             switch choice {
             case .studio(let s):
-                LookCard(name: s.name, detail: "Studio · built first, then used", poster: s.poster, selected: false,
+                LookCard(name: s.name, detail: s.isPrepared ? "Local preparation" : "Studio · built first, then used", poster: s.poster, selected: false,
                          symbol: LookGallery.symbol(s)).frame(width: 150)
             case .ready(let id):
                 LookCard(name: model.looks?.look(id)?.name ?? id, detail: model.looks?.look(id)?.category ?? "",
@@ -324,7 +324,7 @@ struct LookField: View {
 
     private var summary: String {
         switch choice {
-        case .studio(let s): "\(StudioBuilder.firstName) builds \(s.name) on your Mac first (20–60 min). The video uses it as soon as it's ready."
+        case .studio(let s): s.isPrepared ? "ClipForge prepares and checks \(s.name) locally without a coding model." : "\(StudioBuilder.firstName) builds \(s.name) on your Mac first (20–60 min). The video uses it as soon as it's ready."
         case .ready(let id): model.looks?.look(id)?.summary ?? ""
         case nil: ""
         }

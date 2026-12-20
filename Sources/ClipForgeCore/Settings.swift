@@ -124,7 +124,7 @@ public struct ModelProfile: Codable, Hashable, Sendable, Identifiable {
         guard let url = URL(string: baseURL) else { return nil }
         if let agent { return ModelEndpoint(name: name, kind: .agent(agent), baseURL: url, apiKey: nil, model: model) }
         return ModelEndpoint(name: name, kind: kind == .anthropic ? .anthropic : .openAICompatible,
-                             baseURL: url, apiKey: apiKey, model: model, thinkingOff: answersWithoutThinking)
+                             baseURL: url, apiKey: needsKey ? apiKey : nil, model: model, thinkingOff: answersWithoutThinking)
     }
 }
 

@@ -107,12 +107,12 @@ extension AppModel {
     }
 
     /// Idea or script → a finished faceless project (voice, shots, designs), then opens it.
-    func createFaceless(_ r: FacelessRequest) async {
+    func createFaceless(_ r: FacelessRequest, preparedStyle: Studio.Style? = nil) async {
         let sink = UsageLog.Sink()
-        await UsageLog.$sink.withValue(sink) { await createFaceless(r, usage: sink) }
+        await UsageLog.$sink.withValue(sink) { await createFaceless(r, preparedStyle: preparedStyle, usage: sink) }
     }
 
-    private func createFaceless(_ r: FacelessRequest, usage: UsageLog.Sink) async {
+    private func createFaceless(_ r: FacelessRequest, preparedStyle: Studio.Style?, usage: UsageLog.Sink) async {
         guard let looks, let look = looks.look(r.look) ?? looks.defaultLook else { errorMessage = "No looks are installed."; return }
         busyStatus = "Starting"
         defer { busyStatus = nil }
@@ -121,7 +121,7 @@ extension AppModel {
             var script = r.script
             if r.source == .idea {
                 let written = try await ScriptWriter.write(
-                    .init(idea: r.idea, minutes: r.minutes, audience: channel.audience, lookName: look.name,
+                    .init(idea: r.idea, minutes: r.minutes, audience: channel.audience, lookName: preparedStyle?.name ?? look.name,
                           wordsPerMinute: ScriptWriter.wordsPerMinute(engine: (r.voice ?? channel.voice ?? project.voice).engine,
                                                                       settings: settings)),
                     writers: ScriptWriter.writers(preferred: [r.pitchWriter].compactMap { $0 } + r.pitchBackups, settings: settings),
@@ -148,7 +148,7 @@ extension AppModel {
             usage.attach(pkg.url)
             let settings = self.settings, templates = self.catalog
             _ = try await FacelessBuilder(settings: settings, templates: templates)
-                .build(&project, script: script, look: look, package: pkg) { s in await MainActor.run { self.busyStatus = s } }
+                .build(&project, script: script, look: look, package: pkg, design: preparedStyle == nil) { s in await MainActor.run { self.busyStatus = s } }
             adopt(faceless: pkg, project)
             showNewVideo = false
         } catch { errorMessage = "Couldn't make the video: \(error)" }
@@ -443,6 +443,14 @@ extension AppModel {
         for i in plan.shots.indices where plan.shots[i].template == nil {
             plan.shots[i].params = plan.shots[i].params.filter { $0.key == "text" }
         }
+        if look.preparedRenderer == "board-v1" {
+            // Discard old template fields, including per-format overrides, but keep the user's shot cuts.
+            for i in plan.shots.indices {
+                plan.shots[i].template = nil
+                plan.shots[i].params = [:]
+                plan.shots[i].overrides = [:]
+            }
+        }
         ShotFiller.fill(&plan, look: look)
         project.faceless = plan
         redesign()
@@ -466,7 +474,7 @@ extension AppModel {
         }
         let job = activity.run("New look: \(style.name)", usage: videoURL) { [weak self] job in
             do {
-                if !Studio.isSetUp {
+                if !style.isPrepared && !Studio.isSetUp {
                     try await Studio.setUp { s in await MainActor.run { job.detail = s } }
                 }
                 guard !sample.isEmpty else { throw Studio.StudioError.failed("this video has no voice yet. Build the voice first, then try again.") }
@@ -474,10 +482,10 @@ extension AppModel {
                     await MainActor.run { job.detail = s }
                 }
                 guard let self else { return }
-                self.looks = LookCatalog(root: root)
                 if !r.problems.isEmpty {
                     throw Studio.StudioError.failed("the look didn't pass its check: " + r.problems.prefix(2).joined(separator: "; "))
                 }
+                self.looks = LookCatalog(root: root)
                 job.result = r.folder.appendingPathComponent("poster.png")
                 if useIt {
                     self.updatePendingLook(at: videoURL) { $0?.state = .ready; $0?.message = nil }

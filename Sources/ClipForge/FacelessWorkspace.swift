@@ -1209,7 +1209,7 @@ struct StillsSection: View {
                     HStack(spacing: 8) {
                         ForEach(urls, id: \.self) { u in
                             Button { NSWorkspace.shared.open(u) } label: {
-                                PosterImage(url: u, symbol: "photo")
+                                PosterImage(url: u, symbol: "photo", maxPixels: 256)
                                     .id("\(u.path)#\(model.stillsVersion)")
                                     .frame(width: carousel ? 72 : 128, height: carousel ? 90 : 72)
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
